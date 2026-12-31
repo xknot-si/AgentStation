@@ -1,6 +1,5 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import AppButton from "./AppButton.vue";
 import { t } from "../i18n/index.js";
 import { BackIcon, CloseIcon } from "../icons/index.js";
 import { photoAlt } from "../mediaLabel.js";
@@ -84,37 +83,34 @@ onBeforeUnmount(release);
       :aria-label="t('home.imageViewer')"
       @click="emit('close')"
     >
-      <img class="photo-lightbox-image" :src="photo" :alt="alt" />
-      <p v-if="count > 1" class="photo-lightbox-count">{{ t("home.imageCount", { n: current + 1, total: count }) }}</p>
-      <AppButton
-        class="photo-lightbox-close"
-        variant="icon"
-        type="button"
-        :aria-label="t('home.imageClose')"
-        @click.stop="emit('close')"
-      >
-        <CloseIcon aria-hidden="true" />
-      </AppButton>
-      <template v-if="count > 1">
-        <AppButton
-          class="photo-lightbox-nav is-prev"
-          variant="icon"
+      <header class="photo-lightbox-top">
+        <p class="eyebrow">{{ t("home.imageViewer") }}</p>
+        <button type="button" class="icon-btn photo-lightbox-close" :aria-label="t('home.imageClose')" @click.stop="emit('close')">
+          <CloseIcon aria-hidden="true" />
+        </button>
+      </header>
+      <div class="photo-lightbox-stage">
+        <button
+          v-if="count > 1"
+          class="icon-btn photo-lightbox-nav is-prev"
           type="button"
           :aria-label="t('home.imagePrev')"
           @click.stop="step(-1)"
         >
           <BackIcon aria-hidden="true" />
-        </AppButton>
-        <AppButton
-          class="photo-lightbox-nav is-next"
-          variant="icon"
+        </button>
+        <img class="photo-lightbox-image" :src="photo" :alt="alt" />
+        <button
+          v-if="count > 1"
+          class="icon-btn photo-lightbox-nav is-next"
           type="button"
           :aria-label="t('home.imageNext')"
           @click.stop="step(1)"
         >
           <BackIcon aria-hidden="true" />
-        </AppButton>
-      </template>
+        </button>
+      </div>
+      <p v-if="count > 1" class="photo-lightbox-count">{{ t("home.imageCount", { n: current + 1, total: count }) }}</p>
     </div>
   </Teleport>
 </template>

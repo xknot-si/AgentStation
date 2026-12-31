@@ -1,6 +1,5 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import AppButton from "./AppButton.vue";
 import { CheckIcon, ChevronDownIcon, LanguageIcon } from "../icons/index.js";
 import { t } from "../i18n/index.js";
 import { LOCALES } from "../locale.js";
@@ -13,14 +12,18 @@ defineProps({
   },
 });
 
+const SHORT = { "zh-CN": "简", "zh-TW": "繁", en: "EN" };
+
 const locale = useLocaleStore();
 const open = ref(false);
 const root = ref(null);
+const trigger = ref(null);
 
 const currentName = computed(() => {
   const item = LOCALES.find((entry) => entry.id === locale.current);
   return item ? t(item.nameKey) : locale.current;
 });
+const currentShort = computed(() => SHORT[locale.current] || "EN");
 
 function onDoc(event) {
   if (!open.value) return;
@@ -28,7 +31,9 @@ function onDoc(event) {
 }
 
 function onKey(event) {
-  if (event.key === "Escape") open.value = false;
+  if (event.key !== "Escape" || !open.value) return;
+  open.value = false;
+  trigger.value?.focus();
 }
 
 onMounted(() => {
@@ -48,21 +53,26 @@ function choose(id) {
 </script>
 
 <template>
-  <div ref="root" class="locale" :class="`locale-${variant}`">
-    <AppButton
+  <div ref="root" class="locale" :class="{ 'locale-field': variant !== 'menu' }">
+    <button
       v-if="variant === 'menu'"
-      variant="icon"
+      ref="trigger"
+      type="button"
+      class="locale-trigger"
       :aria-label="t('locale.current', { name: currentName })"
       :aria-expanded="open"
       aria-haspopup="listbox"
       @click="open = !open"
     >
-      <LanguageIcon class="nav-icon" weight="header" aria-hidden="true" />
-    </AppButton>
+      <LanguageIcon class="icon" weight="header" aria-hidden="true" />
+      <span class="locale-trigger-code">{{ currentShort }}</span>
+      <ChevronDownIcon class="icon" aria-hidden="true" />
+    </button>
     <button
       v-else
+      ref="trigger"
       type="button"
-      class="locale-trigger"
+      class="locale-trigger locale-trigger--field"
       :aria-label="t('locale.current', { name: currentName })"
       :aria-expanded="open"
       aria-haspopup="listbox"
@@ -73,8 +83,8 @@ function choose(id) {
       <ChevronDownIcon class="locale-trigger-chevron" aria-hidden="true" />
     </button>
 
-    <div v-if="open" class="locale-popover">
-      <p class="locale-popover-title">{{ t("locale.label") }}</p>
+    <div v-if="open" class="locale-menu">
+      <p class="locale-menu-title">{{ t("locale.label") }}</p>
       <ul class="locale-options" role="listbox" :aria-label="t('locale.label')">
         <li v-for="item in LOCALES" :key="item.id">
           <button
@@ -85,7 +95,7 @@ function choose(id) {
             @click="choose(item.id)"
           >
             <span class="locale-option-name">{{ t(item.nameKey) }}</span>
-            <CheckIcon v-if="item.id === locale.current" class="locale-option-check" aria-hidden="true" />
+            <CheckIcon v-if="item.id === locale.current" class="icon locale-option-check" aria-hidden="true" />
           </button>
         </li>
       </ul>

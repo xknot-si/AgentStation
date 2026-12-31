@@ -5,7 +5,7 @@ const props = defineProps({
   variant: {
     type: String,
     default: "primary",
-    validator: (value) => ["primary", "secondary", "icon"].includes(value),
+    validator: (value) => ["primary", "secondary", "outline", "icon"].includes(value),
   },
   type: { type: String, default: "button" },
   disabled: { type: Boolean, default: false },

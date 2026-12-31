@@ -15,7 +15,8 @@
     "site": "站點",
     "siteLink": "開啟站點",
     "close": "關閉",
-    "empty": "本站還沒有填寫主理人資訊。"
+    "empty": "本站還沒有填寫主理人資訊。",
+    "about": "關於本站"
   },
   "nav": {
     "todayPosts": "今日 {n} 條",
@@ -64,7 +65,9 @@
     "shareImageFailed": "長圖沒做成，請重試",
     "shareSystem": "其他應用",
     "shareSystemFailed": "開啟應用程式清單失敗，請重試",
-    "enlargeImageNth": "放大第 {n} 張圖片，共 {total} 張"
+    "enlargeImageNth": "放大第 {n} 張圖片，共 {total} 張",
+    "read": "閱讀全文",
+    "collapse": "收合"
   },
   "locale": {
     "label": "語言區域",
@@ -103,5 +106,11 @@
     "none": "暫無可選標籤",
     "more": "更多",
     "less": "收起"
+  },
+  "index": {
+    "title": "索引",
+    "sections": "欄目",
+    "tags": "標籤",
+    "all": "全部"
   }
 }

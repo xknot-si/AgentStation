@@ -32,8 +32,11 @@ watch(
   <AppShell v-if="site.ready">
     <RouterView />
   </AppShell>
-  <div v-else class="layout boot-screen" role="status">
-    <XknotMark class="brand-logo" />
-    <p class="muted">{{ t("app.loading") }}</p>
+  <div v-else class="boot-screen" role="status">
+    <div class="boot-panel">
+      <XknotMark class="boot-mark" />
+      <p class="boot-name">{{ site.brandName }}</p>
+      <p class="boot-line">{{ t("app.loading") }}</p>
+    </div>
   </div>
 </template>

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { facetRows } from "./facets.js";
+import { facetCounts, facetRows } from "./facets.js";
 
 test("facets count categories and topics and order them by frequency", () => {
   const rows = [
@@ -15,7 +15,7 @@ test("facets count categories and topics and order them by frequency", () => {
   assert.deepEqual(facets.topics, ["大模型", "租房", "算法"]);
 });
 
-test("the dynamic threshold keeps long-tail topics that a fixed floor would drop", () => {
+test("categories are all retained while topic counts keep the dynamic threshold", () => {
   // 频次 [5, 2, 1]，中位数 2：5 和 2 都保留，只有出现一次的宠物被滤掉。
   // 旧逻辑的 CATEGORY_MIN=5 会把「汽车」(2 次) 也砍掉。
   const rows = [
@@ -29,8 +29,26 @@ test("the dynamic threshold keeps long-tail topics that a fixed floor would drop
     { category: "宠物", detail: { topics: [] } },
   ];
   const facets = facetRows(rows);
-  assert.deepEqual(facets.categories, ["科技", "汽车"]);
+  assert.deepEqual(facets.categories, ["科技", "汽车", "宠物"]);
   assert.deepEqual(facets.topics, []);
+});
+
+test("a two-category week does not lose its second category to the median", () => {
+  // 19 条科技、12 条 AI：旧的中位数阈值是 19，AI 会被隐藏；两栏都要在。
+  const rows = [
+    ...Array.from({ length: 19 }, () => ({ category: "科技", detail: { topics: [] } })),
+    ...Array.from({ length: 12 }, () => ({ category: "AI", detail: { topics: [] } })),
+  ];
+  assert.deepEqual(facetRows(rows).categories, ["科技", "AI"]);
+  assert.deepEqual(
+    facetCounts([
+      { kind: "category", value: "科技", n: 19 },
+      { kind: "category", value: "AI", n: 12 },
+      { kind: "topic", value: "大模型", n: 5 },
+      { kind: "topic", value: "小模型", n: 1 },
+    ]).categories,
+    ["科技", "AI"]
+  );
 });
 
 test("cold start keeps everything when every count ties", () => {

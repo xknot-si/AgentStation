@@ -1,11 +1,11 @@
 <script setup>
 import { computed, ref } from "vue";
-import AppButton from "./AppButton.vue";
 import SiteMark from "./SiteMark.vue";
+import { CloseIcon } from "../icons/index.js";
 import { t } from "../i18n/index.js";
 import { useSiteStore } from "../stores/site.js";
 
-// 顶栏站点名点开后显示：这是哪个站点、谁在负责（主理人 / owner）。
+// 阅读页顶部或侧栏的「关于本站」点开后显示：这是哪个站点、谁在负责（主理人 / owner）。
 // 资料来自站点档案 sites/<站点>/profile.json，主理人在 /admin 里填写；没填时只显示站点信息和一个空态。
 const site = useSiteStore();
 const dialog = ref(null);
@@ -44,39 +44,42 @@ defineExpose({ open });
 <template>
   <dialog
     ref="dialog"
-    class="site-owner"
-    aria-labelledby="site-owner-title"
+    class="dialog owner-dialog"
+    aria-labelledby="owner-dialog-title"
     @cancel.prevent="close"
     @click="onBackdrop"
   >
-    <div class="site-owner-head">
-      <SiteMark class="site-owner-mark" :text="site.brandName" />
-      <div class="site-owner-heading">
-        <h2 id="site-owner-title" class="site-owner-title">{{ site.brandName }}</h2>
-        <p v-if="site.brandTagline" class="site-owner-tagline">{{ site.brandTagline }}</p>
+    <div class="dialog-head">
+      <p class="eyebrow">{{ t("owner.about") }}</p>
+      <button type="button" class="icon-btn" :aria-label="t('owner.close')" @click="close">
+        <CloseIcon aria-hidden="true" />
+      </button>
+    </div>
+
+    <div class="owner-brand">
+      <SiteMark class="site-seal" :text="site.brandName" />
+      <div class="owner-brand-copy">
+        <h2 id="owner-dialog-title" class="owner-brand-name">{{ site.brandName }}</h2>
+        <p v-if="site.brandTagline" class="owner-brand-tagline">{{ site.brandTagline }}</p>
       </div>
     </div>
 
-    <div class="site-owner-body">
-      <p class="site-owner-kicker">{{ t("owner.title") }}</p>
+    <div class="owner-detail">
+      <p class="eyebrow">{{ t("owner.title") }}</p>
       <template v-if="hasOwner">
-        <p v-if="ownerName" class="site-owner-name">{{ ownerName }}</p>
-        <p v-if="note" class="site-owner-note">{{ note }}</p>
-        <p v-if="contact" class="site-owner-contact">
+        <p v-if="ownerName" class="owner-name">{{ ownerName }}</p>
+        <p v-if="note" class="owner-intro">{{ note }}</p>
+        <p v-if="contact" class="owner-contact">
           <a v-if="contactHref" :href="contactHref" target="_blank" rel="noopener noreferrer">{{ contact }}</a>
           <span v-else>{{ contact }}</span>
         </p>
       </template>
-      <p v-else class="site-owner-empty">{{ t("owner.empty") }}</p>
+      <p v-else class="owner-intro">{{ t("owner.empty") }}</p>
     </div>
 
-    <p class="site-owner-site">
-      <span class="site-owner-site-label">{{ t("owner.site") }}</span>
+    <p class="owner-site-line">
+      <span class="eyebrow">{{ t("owner.site") }}</span>
       <a :href="siteOrigin" target="_blank" rel="noopener noreferrer" :title="t('owner.siteLink')">{{ siteHost }}</a>
     </p>
-
-    <div class="site-owner-actions">
-      <AppButton variant="secondary" type="button" @click="close">{{ t("owner.close") }}</AppButton>
-    </div>
   </dialog>
 </template>

@@ -1,6 +1,7 @@
 <script setup>
 import { nextTick, ref } from "vue";
 import AppButton from "./AppButton.vue";
+import { CloseIcon, MailIcon } from "../icons/index.js";
 import { locale, t } from "../i18n/index.js";
 import { useSiteStore } from "../stores/site.js";
 import { subscribeEmail } from "../api.js";
@@ -68,13 +69,18 @@ defineExpose({ open });
 <template>
   <dialog
     ref="dialog"
-    class="subscribe-dialog"
+    class="dialog subscribe-dialog"
     aria-labelledby="subscribe-title"
     aria-describedby="subscribe-lead"
     @cancel.prevent="close"
     @click="onBackdrop"
   >
-    <h2 id="subscribe-title" class="subscribe-title">{{ t("subscribe.title") }}</h2>
+    <header class="dialog-head">
+      <h2 id="subscribe-title" class="dialog-title">{{ t("subscribe.title") }}</h2>
+      <button type="button" class="icon-btn" :aria-label="t('subscribe.close')" @click="close">
+        <CloseIcon aria-hidden="true" />
+      </button>
+    </header>
     <p id="subscribe-lead" class="subscribe-lead">{{ t("subscribe.lead", { name: site.brandName }) }}</p>
 
     <form v-if="view === 'form'" class="subscribe-form" novalidate @submit.prevent="submit">
@@ -104,16 +110,14 @@ defineExpose({ open });
       </div>
       <p v-if="error" class="subscribe-error" role="alert">{{ error }}</p>
       <p id="subscribe-privacy" class="subscribe-privacy">{{ t("subscribe.privacy") }}</p>
-      <div class="subscribe-actions">
-        <AppButton variant="secondary" type="button" @click="close">{{ t("subscribe.close") }}</AppButton>
-      </div>
     </form>
 
     <div v-else class="subscribe-sent" role="status">
+      <span class="subscribe-sent-icon" aria-hidden="true"><MailIcon class="icon" /></span>
       <p class="subscribe-sent-title">{{ t("subscribe.sentTitle") }}</p>
       <p class="subscribe-sent-copy">{{ t("subscribe.sent") }}</p>
-      <div class="subscribe-actions">
-        <AppButton variant="secondary" type="button" @click="again">{{ t("subscribe.again") }}</AppButton>
+      <div class="dialog-actions">
+        <AppButton variant="outline" type="button" @click="again">{{ t("subscribe.again") }}</AppButton>
         <AppButton variant="primary" type="button" @click="close">{{ t("subscribe.close") }}</AppButton>
       </div>
     </div>

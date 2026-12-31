@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Knot">
+  <defs>
+    <path id="arm" d="M 43.128 16 L 124 16 A 16 16 0 0 0 124 -16 L 43.128 -16 A 46 46 0 0 1 43.128 16 Z"/>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="#FFFFFF"/>
+  <g transform="translate(32 32) scale(0.16)" fill="#C2410C">
+    <circle r="23" fill="none" stroke="#C2410C" stroke-width="18"/>
+    <use href="#arm" transform="rotate(45)"/>
+    <use href="#arm" transform="rotate(135)"/>
+    <use href="#arm" transform="rotate(225)"/>
+    <use href="#arm" transform="rotate(315)"/>
+  </g>
+</svg>

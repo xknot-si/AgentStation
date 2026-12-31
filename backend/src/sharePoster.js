@@ -74,7 +74,7 @@ const INNER = WIDTH - PAD * 2;
 export const MAX_HEIGHT = 6144;
 // 图片格子的底色，也是透明图 flatten 过去的那一层：拼图和退回单图都用这一块，
 // 不能一边垫白、一边让 JPEG 把透明区压成黑色。
-const PHOTO_BACKDROP = "#F0F2F5";
+const PHOTO_BACKDROP = "#E7DFD1";
 // 中间层先按较高画质编码一次，最后由整张海报统一压到 75；两处用同一个数。
 const PHOTO_LAYER_QUALITY = 90;
 // 分享图是给人看一眼就存的，不是印刷品。90 档压出来两兆多，出海链路要传几十秒；
@@ -82,7 +82,7 @@ const PHOTO_LAYER_QUALITY = 90;
 export const POSTER_JPEG_QUALITY = 75;
 // 海报画法自身的版本：换宽度、页脚排布、贴图方式或画质都抬一档。
 // 排版规则的变化由 @knot/photo-layout 的 LAYOUT_VERSION 负责，两者一起进缓存键。
-const POSTER_VERSION = 7;
+const POSTER_VERSION = 8;
 
 const GAP = 32;
 const HOLD = 280;
@@ -261,6 +261,46 @@ export function wrapText(text, width, size, maxLines = Infinity) {
   return result.length ? result : [""];
 }
 
+// 页脚的站点标语经常是英文。逐字折行会把 by-product 这样的词从中间劈开；
+// 有空格时优先在词边界断行，只有单个词本身比整行还宽，或中文这种没有
+// 空格的文字，才退回逐字折行。
+function wrapWords(text, width, size, maxLines = Infinity) {
+  const lines = [];
+  for (const paragraph of clean(text).split("\n")) {
+    const words = paragraph.trim().split(/\s+/).filter(Boolean);
+    if (!words.length) {
+      lines.push("");
+      continue;
+    }
+    if (words.length === 1) {
+      lines.push(...wrapText(words[0], width, size));
+      continue;
+    }
+    let current = "";
+    for (const word of words) {
+      const next = current ? `${current} ${word}` : word;
+      if (textWidth(next, size) <= width) {
+        current = next;
+        continue;
+      }
+      if (current) lines.push(current);
+      current = word;
+      if (textWidth(word, size) > width) {
+        const parts = wrapText(word, width, size);
+        lines.push(...parts.slice(0, -1));
+        current = parts[parts.length - 1] || "";
+      }
+    }
+    if (current) lines.push(current);
+  }
+  if (lines.length > maxLines) {
+    const kept = lines.slice(0, maxLines);
+    kept[kept.length - 1] = ellipsizeText(kept[kept.length - 1], width, size);
+    return kept;
+  }
+  return lines.length ? lines : [""];
+}
+
 function compressSegments(chars) {
   const segments = [];
   let current = null;
@@ -318,7 +358,7 @@ export function markdownTexts(body, width = INNER, maxLines = Infinity) {
         // 代码块和正文用同一个折行器，只是关掉标点粘连：一行代码再长也不该画出内容区。
         const segments = [{ text: code || " ", bold: false, italic: false, code: true, link: null }];
         for (const line of wrapInline(segments, width, CODE_SIZE, { sticks: false })) {
-          const item = { segments: line, size: CODE_SIZE, leading: CODE_LEADING, fill: "#050505", code: true };
+          const item = { segments: line, size: CODE_SIZE, leading: CODE_LEADING, fill: "#1B1714", code: true };
           if (!add(item)) break;
         }
         if (items.length >= maxLines) break;
@@ -331,13 +371,13 @@ export function markdownTexts(body, width = INNER, maxLines = Infinity) {
       const size = level === 1 ? H1_SIZE : level === 2 ? H2_SIZE : H3_SIZE;
       const leading = level === 1 ? H1_LEADING : level === 2 ? H2_LEADING : H3_LEADING;
       for (const line of wrapInline(run.segments, width, size, { weight: "600" })) {
-        if (!add({ segments: line, size, leading, fill: "#050505", weight: "600" })) break;
+        if (!add({ segments: line, size, leading, fill: "#1B1714", weight: "600" })) break;
       }
       continue;
     }
 
     const indent = run.indent || 0;
-    const fill = run.quote ? "#65676B" : "#050505";
+    const fill = run.quote ? "#6F6457" : "#1B1714";
     const lines = wrapInline(run.segments, Math.max(1, width - indent), BODY_SIZE);
     for (let index = 0; index < lines.length; index += 1) {
       const item = { segments: lines[index], size: BODY_SIZE, leading: BODY_LEADING, fill, indent };
@@ -354,7 +394,7 @@ export function markdownTexts(body, width = INNER, maxLines = Infinity) {
 function renderRichLine(line, x, baseline) {
   if (!line.segments) {
     const weight = line.weight ? ` font-weight="${line.weight}"` : "";
-    return `<text x="${x}" y="${baseline}" font-family="${FONT}" font-size="${line.size}" fill="${line.fill || "#050505"}"${weight}>${xml(line.text)}</text>`;
+    return `<text x="${x}" y="${baseline}" font-family="${FONT}" font-size="${line.size}" fill="${line.fill || "#1B1714"}"${weight}>${xml(line.text)}</text>`;
   }
   const weight = line.weight ? ` font-weight="${line.weight}"` : "";
   const spans = line.segments
@@ -363,11 +403,11 @@ function renderRichLine(line, x, baseline) {
       if (segment.bold || line.weight) attrs += ' font-weight="600"';
       if (segment.italic) attrs += ' font-style="italic"';
       if (segment.code) attrs += ` font-family="${MONO}"`;
-      const fill = segment.link ? "#0866FF" : segment.code ? "#65676B" : line.fill || "#050505";
+      const fill = segment.link ? "#913007" : segment.code ? "#6F6457" : line.fill || "#1B1714";
       return `<tspan${attrs} fill="${fill}">${xml(segment.text)}</tspan>`;
     })
     .join("");
-  return `<text x="${x}" y="${baseline}" font-family="${FONT}" font-size="${line.size}" fill="${line.fill || "#050505"}"${weight}>${spans}</text>`;
+  return `<text x="${x}" y="${baseline}" font-family="${FONT}" font-size="${line.size}" fill="${line.fill || "#1B1714"}"${weight}>${spans}</text>`;
 }
 
 function linkName(list) {
@@ -424,7 +464,7 @@ function qrRects(url) {
       dark += 1;
       const left = (col + QR_QUIET) * pixel;
       const top = (row + QR_QUIET) * pixel;
-      parts.push(`<rect x="${left}" y="${top}" width="${pixel}" height="${pixel}" fill="#050505"/>`);
+      parts.push(`<rect x="${left}" y="${top}" width="${pixel}" height="${pixel}" fill="#1B1714"/>`);
     }
   }
   return { svg: parts.join(""), size: (n + QR_QUIET * 2) * pixel, dark, pixel };
@@ -434,11 +474,11 @@ function hold(x, y, label, video) {
   const cx = x + INNER / 2 - (video ? 36 : 0);
   const cy = y + HOLD / 2;
   const play = video
-    ? `<circle cx="${cx}" cy="${cy}" r="26" fill="none" stroke="#65676B" stroke-width="3"/><path d="M${cx - 8} ${cy - 12} L${cx + 14} ${cy} L${cx - 8} ${cy + 12} Z" fill="#65676B"/>`
+    ? `<circle cx="${cx}" cy="${cy}" r="26" fill="none" stroke="#6F6457" stroke-width="3"/><path d="M${cx - 8} ${cy - 12} L${cx + 14} ${cy} L${cx - 8} ${cy + 12} Z" fill="#6F6457"/>`
     : "";
   const textX = video ? cx + 48 : x + INNER / 2;
   const anchor = video ? "start" : "middle";
-  return `<rect x="${x}" y="${y}" width="${INNER}" height="${HOLD}" rx="12" fill="#F0F2F5"/>${play}<text x="${textX}" y="${cy + 10}" text-anchor="${anchor}" font-family="${FONT}" font-size="28" fill="#050505">${xml(label)}</text>`;
+  return `<rect x="${x}" y="${y}" width="${INNER}" height="${HOLD}" rx="12" fill="#E7DFD1"/>${play}<text x="${textX}" y="${cy + 10}" text-anchor="${anchor}" font-family="${FONT}" font-size="28" fill="#1B1714">${xml(label)}</text>`;
 }
 
 function textLine(value, x, baseline, size, fill, anchor = "start", weight = "") {
@@ -507,14 +547,14 @@ function layoutHead(head) {
   const letter = [...name.replace(/…$/, "")][0] || "用";
   const avatarCy = avatarY + HEAD_AVATAR / 2;
   const parts = [
-    `<circle cx="${PAD + HEAD_AVATAR / 2}" cy="${avatarCy}" r="${HEAD_AVATAR / 2}" fill="#E4E6EB"/>`,
-    `<text x="${PAD + HEAD_AVATAR / 2}" y="${avatarCy}" text-anchor="middle" dominant-baseline="central" font-family="${FONT}" font-size="40" font-weight="600" fill="#050505">${xml(letter)}</text>`,
-    textLine(name, textX, nameY, HEAD_NAME, "#050505", "start", "600"),
+    `<rect x="${PAD}" y="${avatarY}" width="${HEAD_AVATAR}" height="${HEAD_AVATAR}" rx="2" fill="#E7DFD1" stroke="#D5CABB" stroke-width="2"/>`,
+    `<text x="${PAD + HEAD_AVATAR / 2}" y="${avatarCy}" text-anchor="middle" dominant-baseline="central" font-family="${FONT}" font-size="40" font-weight="600" fill="#1B1714">${xml(letter)}</text>`,
+    textLine(name, textX, nameY, HEAD_NAME, "#1B1714", "start", "600"),
   ];
-  if (actor) parts.push(textLine(actor, textX + textWidth(name, HEAD_NAME, "600") + actorGap, nameY - 4, HEAD_META, "#65676B"));
-  if (meta) parts.push(textLine(meta, textX, metaY, HEAD_META, "#65676B"));
+  if (actor) parts.push(textLine(actor, textX + textWidth(name, HEAD_NAME, "600") + actorGap, nameY - 4, HEAD_META, "#6F6457"));
+  if (meta) parts.push(textLine(meta, textX, metaY, HEAD_META, "#6F6457"));
   const bottom = top + block + HEAD_BOTTOM;
-  parts.push(`<line x1="${PAD}" y1="${bottom}" x2="${WIDTH - PAD}" y2="${bottom}" stroke="#E4E6EB" stroke-width="2"/>`);
+  parts.push(`<line x1="${PAD}" y1="${bottom}" x2="${WIDTH - PAD}" y2="${bottom}" stroke="#C2410C" stroke-width="3"/>`);
   return { svg: parts.join("\n  "), contentTop: bottom + GAP, avatarBox: { x: PAD, y: avatarY, size: HEAD_AVATAR } };
 }
 
@@ -628,7 +668,7 @@ function posterPr(content, site) {
   const room = Math.max(160, WIDTH - PAD * 2 - qrBox - GAP);
   const name = fitLine(site.name, room, FOOT_NAME, "600");
   const host = fitLine(site.host, room, FOOT_HOST);
-  const lines = wrapText(site.line, room, FOOT_LINE, 2).filter((line) => line);
+  const lines = wrapWords(site.line, room, FOOT_LINE, 2).filter((line) => line);
   const textHeight = FOOT_NAME + lines.length * FOOT_LINE_LEADING + FOOT_HOST + FOOT_GAP * 2;
   return { qr, name, host, lines, textHeight, height: Math.max(textHeight, qrBox) + FOOT_PAD * 2 };
 }
@@ -637,15 +677,15 @@ function posterPr(content, site) {
 function footerPanel(pr, top) {
   const parts = [];
   let cursor = top + Math.round((pr.height - pr.textHeight) / 2) + FOOT_NAME;
-  parts.push(textLine(pr.name, PAD, cursor, FOOT_NAME, "#0866FF", "start", "600"));
+  parts.push(textLine(pr.name, PAD, cursor, FOOT_NAME, "#FFFDF9", "start", "600"));
   cursor += FOOT_GAP;
   for (const line of pr.lines) {
     cursor += FOOT_LINE;
-    parts.push(textLine(line, PAD, cursor, FOOT_LINE, "#050505", "start"));
+    parts.push(textLine(line, PAD, cursor, FOOT_LINE, "#D8CCBD", "start"));
     cursor += FOOT_LINE_LEADING - FOOT_LINE;
   }
   cursor += FOOT_GAP + FOOT_HOST;
-  parts.push(textLine(pr.host, PAD, cursor, FOOT_HOST, "#1C1E21", "start"));
+  parts.push(textLine(pr.host, PAD, cursor, FOOT_HOST, "#B8AA9A", "start"));
   return {
     parts,
     qrX: WIDTH - PAD - FOOT_PLATE - pr.qr.size,
@@ -663,14 +703,14 @@ export async function buildSharePoster(content, site = shareSite()) {
       texts.push(...markdownTexts(body, INNER));
     } else {
       for (const line of wrapText(body, INNER, BODY_SIZE)) {
-        texts.push({ text: line, size: BODY_SIZE, leading: BODY_LEADING, fill: "#050505" });
+        texts.push({ text: line, size: BODY_SIZE, leading: BODY_LEADING, fill: "#1B1714" });
       }
     }
-    if (audioName) texts.push({ text: fitLine(audioName, INNER, NAME_SIZE), size: NAME_SIZE, leading: NAME_LEADING, fill: "#65676B" });
-    if (fileName) texts.push({ text: fitLine(fileName, INNER, NAME_SIZE), size: NAME_SIZE, leading: NAME_LEADING, fill: "#65676B" });
+    if (audioName) texts.push({ text: fitLine(audioName, INNER, NAME_SIZE), size: NAME_SIZE, leading: NAME_LEADING, fill: "#6F6457" });
+    if (fileName) texts.push({ text: fitLine(fileName, INNER, NAME_SIZE), size: NAME_SIZE, leading: NAME_LEADING, fill: "#6F6457" });
   } else {
     const stand = audioName || fileName;
-    if (stand) texts.push({ text: fitLine(stand, INNER, BODY_SIZE), size: BODY_SIZE, leading: BODY_LEADING, fill: "#050505" });
+    if (stand) texts.push({ text: fitLine(stand, INNER, BODY_SIZE), size: BODY_SIZE, leading: BODY_LEADING, fill: "#1B1714" });
   }
 
   const pr = posterPr(content, site);
@@ -712,7 +752,7 @@ export async function buildSharePoster(content, site = shareSite()) {
   const fitted = fitTexts(texts, MAX_HEIGHT - GAP - pr.height - y);
   for (const line of fitted) {
     if (line.rule) {
-      parts.push(`<line x1="${PAD}" y1="${y + Math.round(line.leading / 2)}" x2="${WIDTH - PAD}" y2="${y + Math.round(line.leading / 2)}" stroke="#E4E6EB" stroke-width="2"/>`);
+      parts.push(`<line x1="${PAD}" y1="${y + Math.round(line.leading / 2)}" x2="${WIDTH - PAD}" y2="${y + Math.round(line.leading / 2)}" stroke="#D5CABB" stroke-width="2"/>`);
       y += line.leading;
       continue;
     }
@@ -721,8 +761,8 @@ export async function buildSharePoster(content, site = shareSite()) {
       y += line.leading;
       continue;
     }
-    if (line.quote) parts.push(`<rect x="${PAD}" y="${y + 4}" width="4" height="${line.size + 6}" rx="2" fill="#E4E6EB"/>`);
-    if (line.code) parts.push(`<rect x="${PAD - 10}" y="${y + 2}" width="${INNER + 20}" height="${line.leading - 4}" rx="6" fill="#F0F2F5"/>`);
+    if (line.quote) parts.push(`<rect x="${PAD}" y="${y + 4}" width="4" height="${line.size + 6}" rx="2" fill="#D5CABB"/>`);
+    if (line.code) parts.push(`<rect x="${PAD - 10}" y="${y + 2}" width="${INNER + 20}" height="${line.leading - 4}" rx="6" fill="#E7DFD1"/>`);
     if (line.prefix) parts.push(textLine(line.prefix, PAD + 8, y + line.size, line.size, line.fill, "start", "600"));
     const textX = line.indent ? PAD + line.indent : PAD;
     parts.push(renderRichLine(line, textX, y + line.size));
@@ -734,11 +774,12 @@ export async function buildSharePoster(content, site = shareSite()) {
   const foot = footerPanel(pr, footerTop);
   const svg = `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${height}">
-  <rect width="${WIDTH}" height="${height}" fill="#FFFFFF"/>
+  <rect width="${WIDTH}" height="${height}" fill="#FAF7F1"/>
   ${parts.join("\n  ")}
-  <rect x="0" y="${footerTop}" width="${WIDTH}" height="${pr.height}" fill="#F0F2F5"/>
+  <rect x="0" y="${footerTop}" width="${WIDTH}" height="${pr.height}" fill="#1B1714"/>
+  <rect x="0" y="${footerTop}" width="${WIDTH}" height="4" fill="#C2410C"/>
   ${foot.parts.join("\n  ")}
-  <rect x="${foot.qrX - FOOT_PLATE}" y="${foot.qrY - FOOT_PLATE}" width="${pr.qr.size + FOOT_PLATE * 2}" height="${pr.qr.size + FOOT_PLATE * 2}" rx="20" fill="#FFFFFF"/>
+  <rect x="${foot.qrX - FOOT_PLATE}" y="${foot.qrY - FOOT_PLATE}" width="${pr.qr.size + FOOT_PLATE * 2}" height="${pr.qr.size + FOOT_PLATE * 2}" rx="20" fill="#FFFDF9"/>
   <g transform="translate(${foot.qrX} ${foot.qrY})">${pr.qr.svg}</g>
 </svg>`;
   return {
@@ -761,7 +802,7 @@ export async function buildSharePoster(content, site = shareSite()) {
 
 async function roundAvatar(input, size) {
   const mask = Buffer.from(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}"><circle cx="${size / 2}" cy="${size / 2}" r="${size / 2}" fill="#FFFFFF"/></svg>`
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}"><rect width="${size}" height="${size}" rx="2" fill="#FFFFFF"/></svg>`
   );
   return sharp(input)
     .rotate()

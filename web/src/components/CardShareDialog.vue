@@ -1,16 +1,15 @@
 <script setup>
 import { computed, ref } from "vue";
-import AppButton from "./AppButton.vue";
 import { CheckIcon, CloseIcon, CopyIcon, LongImageIcon, ShareIcon } from "../icons/index.js";
-import { toPlain } from "@knot/markdown";
 import { t } from "../i18n/index.js";
 import { downloadShare } from "../api.js";
 import { cardShareUrl, copyCardLink } from "../share.js";
 import { useCardDialog } from "../composers/cardDialog.js";
 import { useCardActionsStore } from "../stores/cardActions.js";
+import { splitStory } from "../story.js";
 
 // 分享弹窗：卡片只负责把这条记录交出来，之后加多少种分享去向都长在这里。
-// 操作排成一行小按钮，不铺满弹窗，也不做成一格一格的入口面板。
+// 标题和摘要先摆出读者要分享的那篇文章，去向排成三格入口。
 const store = useCardActionsStore();
 const copied = ref(false);
 const imageState = ref("");
@@ -22,8 +21,10 @@ let copyTimer = 0;
 const post = computed(() => store.share);
 const origin = typeof window !== "undefined" ? window.location.origin : "";
 const url = computed(() => (post.value?.id ? cardShareUrl(post.value.id, origin) : ""));
+const story = computed(() => splitStory(String(post.value?.body || "")));
+const shareTitle = computed(() => (story.value.showTitle ? story.value.title : ""));
 const preview = computed(() => {
-  const text = toPlain(String(post.value?.body || "")).replace(/\s+/g, " ").trim();
+  const text = story.value.previewText.replace(/\s+/g, " ").trim();
   return text.length > 90 ? `${text.slice(0, 90)}…` : text;
 });
 // 系统分享只在支持 Web Share 的浏览器上出现，其它地方留复制链接。
@@ -89,35 +90,46 @@ async function shareSystem() {
 </script>
 
 <template>
-  <dialog ref="dialog" class="card-share" aria-labelledby="card-share-title" @cancel.prevent="close" @click="onBackdrop">
-    <header class="card-share-head">
-      <h2 id="card-share-title" class="card-share-title">{{ t("home.shareTitle") }}</h2>
-      <AppButton variant="icon" plain :aria-label="t('home.shareClose')" @click="close">
-        <CloseIcon class="card-share-close" aria-hidden="true" />
-      </AppButton>
+  <dialog
+    ref="dialog"
+    class="dialog share-dialog"
+    aria-labelledby="card-share-title"
+    @cancel.prevent="close"
+    @click="onBackdrop"
+  >
+    <header class="dialog-head">
+      <h2 id="card-share-title" class="dialog-title">{{ t("home.shareTitle") }}</h2>
+      <button type="button" class="icon-btn" :aria-label="t('home.shareClose')" @click="close">
+        <CloseIcon aria-hidden="true" />
+      </button>
     </header>
-    <p v-if="preview" class="card-share-preview">{{ preview }}</p>
-    <div class="card-share-actions">
-      <button type="button" class="card-share-action" @click="copyLink">
-        <span class="card-share-action-icon" :class="{ 'is-on': copied }" aria-hidden="true">
-          <CheckIcon v-if="copied" />
-          <CopyIcon v-else />
-        </span>
-        <span class="card-share-action-label">{{ copied ? t("home.shareLinkCopied") : t("home.shareCopyLink") }}</span>
+    <div v-if="shareTitle || preview" class="share-preview">
+      <p v-if="shareTitle" class="share-preview-title">{{ shareTitle }}</p>
+      <p v-if="preview" class="share-preview-text">{{ preview }}</p>
+    </div>
+    <div class="share-actions" :class="{ 'is-two': !canNativeShare }">
+      <button type="button" class="share-action" :class="{ 'is-done': copied }" @click="copyLink">
+        <CheckIcon v-if="copied" aria-hidden="true" />
+        <CopyIcon v-else aria-hidden="true" />
+        <span class="share-action-label" aria-live="polite">{{ copied ? t("home.shareLinkCopied") : t("home.shareCopyLink") }}</span>
       </button>
-      <button type="button" class="card-share-action" :disabled="imageState === 'saving'" @click="saveImage">
-        <span class="card-share-action-icon" :class="{ 'is-on': imageState === 'done' }" aria-hidden="true">
-          <CheckIcon v-if="imageState === 'done'" />
-          <LongImageIcon v-else />
-        </span>
-        <span class="card-share-action-label">{{ imageState === "done" ? t("home.shareImageDone") : t("home.shareSaveImage") }}</span>
+      <button
+        type="button"
+        class="share-action"
+        :class="{ 'is-done': imageState === 'done' }"
+        :disabled="imageState === 'saving'"
+        @click="saveImage"
+      >
+        <CheckIcon v-if="imageState === 'done'" aria-hidden="true" />
+        <LongImageIcon v-else aria-hidden="true" />
+        <span class="share-action-label">{{ imageState === "done" ? t("home.shareImageDone") : t("home.shareSaveImage") }}</span>
       </button>
-      <button v-if="canNativeShare" type="button" class="card-share-action" @click="shareSystem">
-        <span class="card-share-action-icon" aria-hidden="true"><ShareIcon /></span>
-        <span class="card-share-action-label">{{ t("home.shareSystem") }}</span>
+      <button v-if="canNativeShare" type="button" class="share-action" @click="shareSystem">
+        <ShareIcon aria-hidden="true" />
+        <span class="share-action-label">{{ t("home.shareSystem") }}</span>
       </button>
     </div>
-    <p v-if="showLink" class="card-share-link">{{ url }}</p>
-    <p v-if="error" class="error card-share-error" role="alert">{{ error }}</p>
+    <p v-if="showLink" class="manual-link">{{ url }}</p>
+    <p v-if="error" class="dialog-error" role="alert">{{ error }}</p>
   </dialog>
 </template>

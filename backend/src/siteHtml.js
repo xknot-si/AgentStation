@@ -142,7 +142,7 @@ export function renderEntryHtml(template, { site, origin, fallbackName = "Knot" 
 
   const noscript = [
     "    <noscript>",
-    "      <style>.knot-static{max-width:36rem;margin:3rem auto;padding:0 1rem;font-family:system-ui,-apple-system,sans-serif;line-height:1.7;color:#050505}.knot-static h1{margin:0 0 .5rem;font-size:1.7rem;line-height:1.2}.knot-static p{margin:.6rem 0;color:#65676b}.knot-static p:first-of-type{color:#050505;font-size:1.05rem}</style>",
+    "      <style>body{margin:0;background:#f1ece2}.knot-static{max-width:36rem;margin:0 auto;padding:3rem 1rem;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',sans-serif;line-height:1.75;color:#1b1714}.knot-static h1{margin:0 0 .6rem;font-family:'Iowan Old Style','Palatino Linotype','Songti SC',Georgia,serif;font-size:1.9rem;line-height:1.2}.knot-static p{margin:.6rem 0;color:#4a4036}.knot-static p:first-of-type{color:#1b1714;font-size:1.05rem}.knot-static a{color:#913007;text-underline-offset:3px}</style>",
     '      <div class="knot-static">',
     `        <h1>${escapeHtml(info.name)}</h1>`,
     lines,
@@ -246,7 +246,7 @@ export function renderDiscoverHtml(template, { site, origin = "", fallbackName =
 
   const noscript = [
     "    <noscript>",
-    "      <style>.knot-static{max-width:36rem;margin:3rem auto;padding:0 1rem;font-family:system-ui,-apple-system,sans-serif;line-height:1.7;color:#050505}.knot-static h1{margin:0 0 .5rem;font-size:1.7rem;line-height:1.2}.knot-static p{margin:.6rem 0;color:#65676b}.knot-static a{color:#0866ff}</style>",
+    "      <style>body{margin:0;background:#f1ece2}.knot-static{max-width:36rem;margin:0 auto;padding:3rem 1rem;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',sans-serif;line-height:1.75;color:#1b1714}.knot-static h1{margin:0 0 .6rem;font-family:'Iowan Old Style','Palatino Linotype','Songti SC',Georgia,serif;font-size:1.9rem;line-height:1.2}.knot-static p{margin:.6rem 0;color:#4a4036}.knot-static a{color:#913007;text-underline-offset:3px}</style>",
     '      <div class="knot-static">',
     `        <h1>${escapeHtml(info.name)}</h1>`,
     `        <p>${escapeHtml(copy.heading)}</p>`,

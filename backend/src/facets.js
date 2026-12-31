@@ -1,9 +1,9 @@
 import { visibleVerdict } from "./information.js";
 
 // 筛选栏的候选维度：从最近 7 天公开内容里统计类别与话题标签。
-// 阈值动态取频次中位数，而不是固定数字：冷启动时中位数低，长尾话题不会
-// 永远够不到门槛；数据多了中位数自然升高，把只有零星一两条的噪声滤掉。
-// 调用方仍可显式给 categoryMin / topicMin 覆盖（测试和特殊窗口用）。
+// 类别是主导航，出现过的都要保留；之前也套用频次中位数，两个类别时会把
+// 第二高频的 AI 整整藏掉，页面上的分类和卡片就对不上。话题是长尾索引，
+// 继续按频次中位数动态截断。调用方仍可显式给 categoryMin / topicMin 覆盖。
 //
 // 计数在库里做完再回来：原先取回 7 天内每一行的 detail 在 Node 里数，
 // 窗口大小直接变成每次请求的内存与跨境流量（S11-08）。现在只回聚合行。
@@ -61,7 +61,7 @@ export function facetRows(rows, { categoryMin, topicMin } = {}) {
     for (const topic of Array.isArray(detail.topics) ? detail.topics : []) bump(topics, topic);
   }
   return {
-    categories: rank(categories, categoryMin),
+    categories: rank(categories, categoryMin == null ? 1 : categoryMin),
     topics: rank(topics, topicMin),
   };
 }
@@ -79,7 +79,7 @@ export function facetCounts(rows, { categoryMin, topicMin } = {}) {
     map.set(value, (map.get(value) || 0) + count);
   }
   return {
-    categories: rank(categories, categoryMin),
+    categories: rank(categories, categoryMin == null ? 1 : categoryMin),
     topics: rank(topics, topicMin),
   };
 }

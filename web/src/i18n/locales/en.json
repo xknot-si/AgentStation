@@ -15,7 +15,8 @@
     "site": "Site",
     "siteLink": "Open site",
     "close": "Close",
-    "empty": "This site has not published owner details yet."
+    "empty": "This site has not published owner details yet.",
+    "about": "About the site"
   },
   "nav": {
     "todayPosts": "{n} posts today",
@@ -64,7 +65,9 @@
     "shareImageFailed": "Couldn't make the long image. Try again.",
     "shareSystem": "More apps",
     "shareSystemFailed": "Couldn't open the app list. Try again.",
-    "enlargeImageNth": "Enlarge image {n} of {total}"
+    "enlargeImageNth": "Enlarge image {n} of {total}",
+    "read": "Read",
+    "collapse": "Collapse"
   },
   "locale": {
     "label": "Language",
@@ -103,5 +106,11 @@
     "none": "No tags yet",
     "more": "More",
     "less": "Less"
+  },
+  "index": {
+    "title": "Index",
+    "sections": "Sections",
+    "tags": "Tags",
+    "all": "All"
   }
 }

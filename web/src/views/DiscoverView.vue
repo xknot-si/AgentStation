@@ -4,6 +4,8 @@ import { useRoute, useRouter } from "vue-router";
 import AppButton from "../components/AppButton.vue";
 import InformationCard from "../components/InformationCard.vue";
 import FilterRail from "../components/FilterRail.vue";
+import XknotMark from "../components/XknotMark.vue";
+import { ChevronDownIcon } from "../icons/index.js";
 import { getFacets, getInformation, listInformation } from "../api.js";
 import { browserStorage, readBoardCache } from "../boardCache.js";
 import { boardIsBehind, fetchAuthoritativeBoard, fetchDiscoverBoard } from "../discoverBoard.js";
@@ -117,9 +119,15 @@ async function load() {
 
 async function loadMore() {
   if (loadingMore.value || !moreAvailable.value) return;
+  const token = loadToken;
+  const requestedCategory = categoryQ.value;
+  const requestedTopic = topicQ.value;
   loadingMore.value = true;
   try {
-    const data = await listInformation(cursor.value, { category: categoryQ.value, topic: topicQ.value });
+    const data = await listInformation(cursor.value, { category: requestedCategory, topic: requestedTopic });
+    // 翻页途中换了筛选条件时，这一次响应已经不属于当前信息流。继续套用会把
+    // 旧筛选的游标或无结果状态写回来；新筛选会自己从第一页开始。
+    if (token !== loadToken || requestedCategory !== categoryQ.value || requestedTopic !== topicQ.value) return;
     const incoming = Array.isArray(data?.information) ? data.information : [];
     const seen = new Set(items.value.map((item) => item.id));
     const fresh = incoming.filter((row) => row?.id && !seen.has(row.id));
@@ -186,6 +194,10 @@ async function focusPost() {
   document.getElementById(`intel-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
+function clearFilters() {
+  router.push({ name: "discover", query: {} });
+}
+
 onMounted(() => {
   load().then(() => focusPost());
   feedPoll = startPolling({ fn: refreshFeed, intervalMs: 60 * 1000 });
@@ -219,28 +231,52 @@ watch([feedReady, () => items.value.length, moreAvailable], async () => {
 </script>
 
 <template>
-  <details class="filter-mobile card">
-    <summary class="filter-mobile-summary">
-      {{ t("filter.title") }}<span v-if="filterSummary"> · {{ filterSummary }}</span>
+  <details class="mobile-index">
+    <summary class="mobile-index-summary">
+      <span class="index-label">{{ t("index.title") }}</span>
+      <span v-if="filterSummary" class="index-active">· {{ filterSummary }}</span>
+      <ChevronDownIcon class="index-chevron" aria-hidden="true" />
     </summary>
-    <FilterRail />
+    <div class="mobile-index-panel">
+      <FilterRail compact />
+    </div>
   </details>
 
-  <div v-if="!feedReady" class="card feed-skeleton" role="status" :aria-label="t('app.loading')" />
-  <div v-if="!feedReady" class="card feed-skeleton" aria-hidden="true" />
-
-  <InformationCard
-    v-for="item in items"
-    :id="`intel-${item.id}`"
-    :key="item.id"
-    v-bind="cardProps(item)"
-  />
-  <p v-if="feedReady && items.length === 0" class="muted feed-empty">{{ t("home.empty") }}</p>
-  <div v-else-if="feedReady" class="feed-more">
-    <div ref="feedEnd" class="feed-end" aria-hidden="true"></div>
-    <AppButton v-if="moreAvailable" variant="secondary" :disabled="loadingMore" @click="loadMore">
-      {{ loadingMore ? t("home.loadingMore") : t("home.loadMore") }}
-    </AppButton>
-    <p v-else class="muted feed-end-note">{{ t("home.noMore") }}</p>
+  <div v-if="!feedReady" class="feed-skeleton" role="status" :aria-label="t('app.loading')">
+    <div v-for="n in 2" :key="n" class="skeleton-card" aria-hidden="true">
+      <span class="skeleton-line is-kicker"></span>
+      <span class="skeleton-line is-title"></span>
+      <span class="skeleton-line"></span>
+      <span class="skeleton-line is-mid"></span>
+    </div>
   </div>
+
+  <template v-else>
+    <div v-if="items.length" class="feed">
+      <InformationCard
+        v-for="item in items"
+        :id="`intel-${item.id}`"
+        :key="item.id"
+        v-bind="cardProps(item)"
+      />
+    </div>
+    <div v-else class="empty-state">
+      <XknotMark class="empty-mark" />
+      <h2>{{ t("home.empty") }}</h2>
+      <p v-if="hasFilter">{{ filterSummary }}</p>
+      <AppButton v-if="hasFilter" variant="outline" type="button" @click="clearFilters">
+        {{ t("filter.clear") }}
+      </AppButton>
+    </div>
+    <div v-if="items.length" class="feed-end">
+      <div ref="feedEnd" class="feed-end-sentinel" aria-hidden="true"></div>
+      <div v-if="moreAvailable" class="feed-more">
+        <AppButton variant="outline" :disabled="loadingMore" @click="loadMore">
+          {{ loadingMore ? t("home.loadingMore") : t("home.loadMore") }}
+          <ChevronDownIcon v-if="!loadingMore" class="icon" aria-hidden="true" />
+        </AppButton>
+      </div>
+      <div v-else class="feed-done">{{ t("home.noMore") }}</div>
+    </div>
+  </template>
 </template>

@@ -1,13 +1,15 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import PhotoGallery from "./PhotoGallery.vue";
 import PhotoLightbox from "./PhotoLightbox.vue";
 import VideoFrame from "./VideoFrame.vue";
 import { t } from "../i18n/index.js";
-import { AudioIcon, ImageIcon, PaperclipIcon, ShareIcon, UserIcon } from "../icons/index.js";
-import { containsImage, isMarkdown, parse, toHtml, toPlain } from "@knot/markdown";
+import { AudioIcon, ChevronDownIcon, ImageIcon, PaperclipIcon, ShareIcon } from "../icons/index.js";
+import { containsImage, toHtml } from "@knot/markdown";
 import { lockedImages, packetAudio, packetFile, packetForm, packetVideos, photoItems } from "../packet.js";
 import { altLabel } from "../mediaLabel.js";
+import { splitStory } from "../story.js";
 import { useCardActionsStore } from "../stores/cardActions.js";
 import { timeAgo } from "../time.js";
 
@@ -27,59 +29,54 @@ const props = defineProps({
   createdAt: { type: String, default: "" },
 });
 
+const route = useRoute();
+const router = useRouter();
 const cardActions = useCardActionsStore();
 
+const story = computed(() => splitStory(props.body));
+// 预览只展示文字；展开后才使用带排版的 Markdown。
+const previewText = computed(() => story.value.previewText.replace(/\s+/g, " ").trim());
 const photos = computed(() => photoItems(props.images));
 const pendingImages = computed(() => lockedImages(props.images));
 const clips = computed(() => packetAudio(props.audio));
 const links = computed(() => packetVideos(props.videos));
 const files = computed(() => packetFile(props.attachments));
 const formLabel = computed(() => ({ text: "home.formText", image: "home.formImage", video: "home.formVideo" }[packetForm({ images: props.images, videos: props.videos })]));
-const markdown = computed(() => isMarkdown(props.body));
-const blocks = computed(() => (markdown.value ? parse(props.body) : []));
-const bodyPlain = computed(() => (markdown.value ? toPlain(props.body) : props.body));
-const bodyHtml = computed(() => toHtml(blocks.value));
-// 图片没有单独的替代文本，拿正文摘要当 alt；正文为空时退回「图片」。
-const mediaLabel = computed(() => altLabel(bodyPlain.value));
+const mediaLabel = computed(() => altLabel(story.value.plain));
 const posted = computed(() => timeAgo(props.createdAt));
 const fileNote = computed(() => String(props.note || "").trim() || (props.verdict === "pending" ? t("home.filePrechecked") : ""));
+const hasBodyImage = computed(() => containsImage(story.value.contentBlocks));
+const hasMedia = computed(() => photos.value.length > 0 || Boolean(links.value[0]));
+const bodyHtml = computed(() => toHtml(story.value.contentBlocks));
+const titleId = computed(() => `dispatch-title-${props.postId || "item"}`);
+const bodyId = computed(() => `dispatch-body-${props.postId || "item"}`);
 
-const bodyRef = ref(null);
+const activeCategory = computed(() => String(route.query.category || "").trim());
+const activeTopic = computed(() => String(route.query.topic || "").trim());
+
 const bodyOpen = ref(false);
-const bodyClipped = ref(false);
 const viewer = ref({ open: false, index: 0, photos: [] });
-const hasBodyImage = computed(() => containsImage(blocks.value));
 
-function measureBody() {
-  const el = bodyRef.value;
-  if (!el || bodyOpen.value) return;
-  bodyClipped.value = el.scrollHeight > el.clientHeight + 1;
+function pushFilter(next) {
+  router.push({ name: "discover", query: next });
 }
 
-// 每张卡只观察自己的正文盒子，不再各挂一个 window.resize：
-// 30 张卡一起拖窗口时，后者会做 30 次同步强制重排。
-let bodyObserver = null;
-
-function observeBody(el) {
-  bodyObserver?.disconnect();
-  bodyObserver = null;
-  if (!el) return;
-  if (typeof ResizeObserver === "undefined") {
-    window.addEventListener("resize", measureBody);
-    return;
-  }
-  bodyObserver = new ResizeObserver(measureBody);
-  bodyObserver.observe(el);
+function chooseCategory(value) {
+  const query = { ...route.query };
+  if (activeCategory.value === value) delete query.category;
+  else query.category = value;
+  pushFilter(query);
 }
 
-watch(bodyRef, (el) => {
-  window.removeEventListener("resize", measureBody);
-  observeBody(el);
-});
+function toggleTopic(value) {
+  const query = { ...route.query };
+  if (activeTopic.value === value) delete query.topic;
+  else query.topic = value;
+  pushFilter(query);
+}
 
 function toggleBody() {
   bodyOpen.value = !bodyOpen.value;
-  nextTick(measureBody);
 }
 
 function openBodyImage(event) {
@@ -101,116 +98,161 @@ function openShare() {
   });
 }
 
+// 正文里带图时默认展开，否则整张图会被折叠在「阅读全文」后面。
 onMounted(() => {
   bodyOpen.value = hasBodyImage.value;
-  nextTick(() => {
-    measureBody();
-    observeBody(bodyRef.value);
-  });
-});
-
-onBeforeUnmount(() => {
-  bodyObserver?.disconnect();
-  bodyObserver = null;
-  window.removeEventListener("resize", measureBody);
 });
 
 watch(
   () => props.body,
   () => {
     bodyOpen.value = hasBodyImage.value;
-    nextTick(measureBody);
   }
 );
 </script>
 
 <template>
-  <article class="card post information-card">
-    <header class="information-head">
-      <div class="information-author">
-        <span class="information-avatar" aria-hidden="true">
-          <UserIcon aria-hidden="true" />
-        </span>
-        <div class="information-who">
-          <p class="information-name">
-            <span class="information-name-text">{{ authorName || t("home.author") }}</span>
-          </p>
-          <p v-if="posted || category || language || formLabel" class="information-time">
-            <span class="information-form">{{ t(formLabel) }}</span>
-            <span v-if="posted || category || language"> · </span>
-            <span v-if="posted">{{ posted }}</span>
-            <span v-if="posted && (category || language)"> · </span>
-            <span v-if="category" class="information-category">{{ category }}</span>
-            <span v-if="category && language"> · </span>
-            <span v-if="language">{{ language }}</span>
-          </p>
-        </div>
+  <article
+    class="dispatch"
+    :class="{ 'has-media': hasMedia, 'dispatch--note': !story.showTitle, 'is-expanded': bodyOpen }"
+    :aria-labelledby="story.showTitle ? titleId : undefined"
+  >
+    <div class="dispatch-text">
+      <div class="dispatch-kicker">
+        <span class="byline-mark" aria-hidden="true"></span>
+        <span class="byline-author">{{ authorName || t("home.author") }}</span>
+        <template v-if="posted">
+          <span class="meta-sep" aria-hidden="true">/</span>
+          <span class="meta-time">{{ posted }}</span>
+        </template>
+        <template v-if="category">
+          <span class="meta-sep" aria-hidden="true">/</span>
+          <button
+            type="button"
+            class="meta-category"
+            :aria-pressed="activeCategory === category"
+            :title="`${t('index.sections')}: ${category}`"
+            @click="chooseCategory(category)"
+          >
+            {{ category }}
+          </button>
+        </template>
+        <template v-if="language">
+          <span class="meta-sep" aria-hidden="true">/</span>
+          <span class="meta-language">{{ language }}</span>
+        </template>
+        <span class="meta-form">{{ t(formLabel) }}</span>
       </div>
-    </header>
-    <div v-if="topics.length" class="information-topics">
-      <span v-for="topic in topics" :key="topic" class="information-topic">{{ topic }}</span>
-    </div>
-    <div v-if="body" class="information-body-wrap">
-      <p v-if="!markdown" ref="bodyRef" class="information-body" :class="{ 'is-clamped': !bodyOpen }">{{ body }}</p>
-      <p v-else-if="!bodyOpen" ref="bodyRef" class="information-body" :class="{ 'is-clamped': true }">{{ bodyPlain }}</p>
-      <div v-else class="information-body information-md" v-html="bodyHtml" @click="openBodyImage"></div>
+
+      <h2 v-if="story.showTitle" :id="titleId" class="dispatch-title" :title="story.title">{{ story.title }}</h2>
+
+      <div :id="bodyId" class="dispatch-body">
+        <div v-if="previewText" class="dispatch-preview">
+          <p class="dispatch-excerpt">{{ previewText }}</p>
+        </div>
+        <p v-if="bodyOpen && !story.markdown" class="dispatch-full">{{ body }}</p>
+        <div
+          v-if="bodyOpen && story.markdown"
+          class="dispatch-full markdown-body"
+          v-html="bodyHtml"
+          @click="openBodyImage"
+        ></div>
+      </div>
+
       <button
-        v-if="bodyClipped || bodyOpen || markdown"
+        v-if="story.hasContent"
         type="button"
-        class="information-more"
-        :class="{ 'is-expanded': bodyOpen }"
+        class="dispatch-read"
         :aria-expanded="bodyOpen"
+        :aria-controls="bodyId"
         @click="toggleBody"
       >
-        {{ t(bodyOpen ? "home.less" : "home.more") }}
+        <span>{{ t(bodyOpen ? "home.collapse" : "home.read") }}</span>
+        <ChevronDownIcon class="icon" aria-hidden="true" />
       </button>
     </div>
-    <PhotoGallery :photos="photos" :label="mediaLabel" />
-    <ul v-if="!photos.length && pendingImages.length" class="information-files">
-      <li v-for="(file, index) in pendingImages" :key="file.id || `${file.name}-${index}`">
-        <span class="information-file">
-          <ImageIcon class="information-file-icon" aria-hidden="true" />
-          <span>{{ file.name || t("home.image") }}</span>
+
+    <div v-if="photos.length" class="dispatch-media">
+      <PhotoGallery :photos="photos" :label="mediaLabel" />
+    </div>
+    <ul v-if="!photos.length && pendingImages.length" class="dispatch-files file-list">
+      <li v-for="(file, index) in pendingImages" :key="file.id || `${file.name}-${index}`" class="file-item">
+        <span class="file-line">
+          <ImageIcon class="file-icon" aria-hidden="true" />
+          <span class="file-copy">
+            <span class="file-name">{{ file.name || t("home.image") }}</span>
+          </span>
         </span>
       </li>
     </ul>
-    <div v-if="clips.length" class="information-audio">
+
+    <div v-if="clips.length" class="dispatch-audio">
       <template v-for="file in clips" :key="file.id || file.url || file.name">
         <audio v-if="file.url" :src="file.url" controls :aria-label="file.name || t('home.audio')" />
-        <span v-else class="information-file">
-          <AudioIcon class="information-file-icon" aria-hidden="true" />
+        <p v-else class="dispatch-audio-missing">
+          <AudioIcon class="icon" aria-hidden="true" />
           <span>{{ file.name || t("home.audio") }}</span>
-        </span>
+        </p>
       </template>
     </div>
-    <VideoFrame v-if="links[0]" :url="links[0].url" :poster="links[0].poster || ''" :play-url="links[0].playUrl || ''" :label="mediaLabel" />
-    <ul v-if="files.length" class="information-files">
-      <li v-for="(file, index) in files" :key="file.id || `${file.name}-${index}`">
-        <a v-if="file.url" class="information-file" :href="file.url" :download="file.name || true" rel="noopener">
-          <PaperclipIcon class="information-file-icon" aria-hidden="true" />
-          <span class="information-file-copy">
-            <span class="information-file-name">{{ file.name || t("home.file") }}</span><span v-if="fileNote" class="information-file-note">{{ t("home.fileNoteJoin", { note: fileNote }) }}</span>
+
+    <div v-if="links[0]" class="dispatch-media">
+      <VideoFrame
+        :url="links[0].url"
+        :poster="links[0].poster || ''"
+        :play-url="links[0].playUrl || ''"
+        :label="mediaLabel"
+      />
+    </div>
+
+    <div v-if="files.length" class="dispatch-files">
+      <ul class="file-list">
+        <li v-for="(file, index) in files" :key="file.id || `${file.name}-${index}`" class="file-item">
+          <a v-if="file.url" class="file-line" :href="file.url" :download="file.name || true" rel="noopener">
+            <PaperclipIcon class="file-icon" aria-hidden="true" />
+            <span class="file-copy">
+              <span class="file-name">{{ file.name || t("home.file") }}</span>
+              <span v-if="fileNote" class="file-note">{{ t("home.fileNoteJoin", { note: fileNote }) }}</span>
+            </span>
+            <span class="file-arrow" aria-hidden="true">↓</span>
+          </a>
+          <span v-else class="file-line">
+            <PaperclipIcon class="file-icon" aria-hidden="true" />
+            <span class="file-copy">
+              <span class="file-name">{{ file.name || t("home.file") }}</span>
+              <span v-if="fileNote" class="file-note">{{ t("home.fileNoteJoin", { note: fileNote }) }}</span>
+            </span>
           </span>
-        </a>
-        <span v-else class="information-file">
-          <PaperclipIcon class="information-file-icon" aria-hidden="true" />
-          <span class="information-file-copy">
-            <span class="information-file-name">{{ file.name || t("home.file") }}</span><span v-if="fileNote" class="information-file-note">{{ t("home.fileNoteJoin", { note: fileNote }) }}</span>
-          </span>
-        </span>
-      </li>
-    </ul>
-    <div class="post-actions">
+        </li>
+      </ul>
+    </div>
+
+    <footer class="dispatch-footer">
+      <div class="topic-list">
+        <button
+          v-for="value in topics"
+          :key="value"
+          type="button"
+          class="topic-link"
+          :class="{ 'is-active': activeTopic === value }"
+          :aria-pressed="activeTopic === value"
+          @click="toggleTopic(value)"
+        >
+          <span class="hash" aria-hidden="true">#</span><span>{{ value }}</span>
+        </button>
+      </div>
       <button
         type="button"
-        class="post-action"
+        class="share-button"
         :aria-label="t('home.share')"
         aria-haspopup="dialog"
         @click="openShare"
       >
-        <ShareIcon aria-hidden="true" />
+        <ShareIcon class="icon" aria-hidden="true" />
+        <span>{{ t("home.share") }}</span>
       </button>
-    </div>
+    </footer>
+
     <PhotoLightbox :photos="viewer.photos" :label="mediaLabel" :open="viewer.open" :index="viewer.index" @close="viewer.open = false" />
   </article>
 </template>
