@@ -5,11 +5,15 @@ import PhotoGallery from "./PhotoGallery.vue";
 import PhotoLightbox from "./PhotoLightbox.vue";
 import VideoFrame from "./VideoFrame.vue";
 import { t } from "../i18n/index.js";
-import { AudioIcon, ChevronDownIcon, ImageIcon, PaperclipIcon, ShareIcon } from "../icons/index.js";
+import { AudioIcon, ChevronDownIcon, ImageIcon, LanguageIcon, PaperclipIcon, ShareIcon } from "../icons/index.js";
 import { containsImage, toHtml } from "@knot/markdown";
 import { lockedImages, packetAudio, packetFile, packetForm, packetVideos, photoItems } from "../packet.js";
 import { altLabel } from "../mediaLabel.js";
 import { splitStory } from "../story.js";
+import { needsTranslation, translationKey } from "../translation.js";
+import { useLocaleStore } from "../stores/locale.js";
+import { useSiteStore } from "../stores/site.js";
+import { useTranslationsStore } from "../stores/translations.js";
 import { useCardActionsStore } from "../stores/cardActions.js";
 import { timeAgo } from "../time.js";
 
@@ -19,6 +23,8 @@ const props = defineProps({
   category: { type: String, default: "" },
   topics: { type: Array, default: () => [] },
   language: { type: String, default: "" },
+  sourceLanguage: { type: String, default: "" },
+  sourceHash: { type: String, default: "" },
   images: { type: Array, default: () => [] },
   audio: { type: Array, default: () => [] },
   videos: { type: Array, default: () => [] },
@@ -32,6 +38,9 @@ const props = defineProps({
 const route = useRoute();
 const router = useRouter();
 const cardActions = useCardActionsStore();
+const locale = useLocaleStore();
+const site = useSiteStore();
+const translations = useTranslationsStore();
 
 const story = computed(() => splitStory(props.body));
 // 预览只展示文字；展开后才使用带排版的 Markdown。
@@ -55,7 +64,39 @@ const activeCategory = computed(() => String(route.query.category || "").trim())
 const activeTopic = computed(() => String(route.query.topic || "").trim());
 
 const bodyOpen = ref(false);
+const translationOpen = ref(false);
 const viewer = ref({ open: false, index: 0, photos: [] });
+
+const targetLanguage = computed(() => locale.current);
+const canTranslate = computed(() =>
+  Boolean(
+    site.translationEnabled &&
+      props.postId &&
+      props.sourceHash &&
+      story.value.hasContent &&
+      needsTranslation(props.sourceLanguage, targetLanguage.value)
+  )
+);
+const translationCacheKey = computed(() =>
+  canTranslate.value ? translationKey(props.postId, targetLanguage.value, props.sourceHash) : ""
+);
+const translationEntry = computed(() =>
+  translationCacheKey.value ? translations.entries[translationCacheKey.value] || null : null
+);
+const translationStatus = computed(() => translationEntry.value?.status || "none");
+const translationBody = computed(() => (translationStatus.value === "ready" ? String(translationEntry.value?.body || "") : ""));
+const translationStory = computed(() => splitStory(translationBody.value));
+const translationPreview = computed(() => translationStory.value.previewText.replace(/\s+/g, " ").trim());
+const translationHtml = computed(() => toHtml(translationStory.value.contentBlocks));
+const translationReady = computed(() => translationStatus.value === "ready" && translationStory.value.hasContent);
+const translationLabel = computed(() => t("home.aiTranslation", { language: t(`locale.${targetLanguage.value}`) }));
+const translationSectionId = computed(() => `dispatch-translation-${props.postId || "item"}`);
+const translationButtonLabel = computed(() => {
+  if (translationStatus.value === "pending") return t("home.translating");
+  if (translationStatus.value === "failed") return t("home.retryTranslation");
+  if (translationStatus.value === "ready") return translationOpen.value ? t("home.hideTranslation") : t("home.showTranslation");
+  return t("home.translate");
+});
 
 function pushFilter(next) {
   router.push({ name: "discover", query: next });
@@ -77,6 +118,17 @@ function toggleTopic(value) {
 
 function toggleBody() {
   bodyOpen.value = !bodyOpen.value;
+}
+
+function toggleTranslation() {
+  if (!canTranslate.value || !props.postId) return;
+  if (translationStatus.value === "pending" || translationStatus.value === "not_needed") return;
+  if (translationStatus.value === "ready") {
+    translationOpen.value = !translationOpen.value;
+    return;
+  }
+  translationOpen.value = true;
+  void translations.ensure(props.postId, targetLanguage.value, props.sourceHash);
 }
 
 function openBodyImage(event) {
@@ -109,6 +161,10 @@ watch(
     bodyOpen.value = hasBodyImage.value;
   }
 );
+
+watch([targetLanguage, () => props.sourceHash, () => props.postId], () => {
+  translationOpen.value = false;
+});
 </script>
 
 <template>
@@ -157,19 +213,65 @@ watch(
           v-html="bodyHtml"
           @click="openBodyImage"
         ></div>
+
+        <section
+          v-if="translationOpen && canTranslate"
+          :id="translationSectionId"
+          class="dispatch-translation"
+          :lang="targetLanguage"
+          :aria-label="translationLabel"
+        >
+          <div class="dispatch-translation-head">
+            <span class="dispatch-translation-label">{{ translationLabel }}</span>
+          </div>
+          <template v-if="translationReady">
+            <h3 v-if="translationStory.showTitle" class="dispatch-translation-title" :title="translationStory.title">
+              {{ translationStory.title }}
+            </h3>
+            <div v-if="translationPreview" class="dispatch-preview">
+              <p class="dispatch-excerpt">{{ translationPreview }}</p>
+            </div>
+            <p v-if="bodyOpen && !translationStory.markdown" class="dispatch-full">{{ translationBody }}</p>
+            <div
+              v-if="bodyOpen && translationStory.markdown"
+              class="dispatch-full markdown-body"
+              v-html="translationHtml"
+              @click="openBodyImage"
+            ></div>
+          </template>
+          <p v-else-if="translationStatus === 'pending'" class="dispatch-translation-status" role="status">
+            {{ t("home.translating") }}
+          </p>
+          <p v-else class="dispatch-translation-status" role="status">{{ t("home.translationFailed") }}</p>
+        </section>
       </div>
 
-      <button
-        v-if="story.hasContent"
-        type="button"
-        class="dispatch-read"
-        :aria-expanded="bodyOpen"
-        :aria-controls="bodyId"
-        @click="toggleBody"
-      >
-        <span>{{ t(bodyOpen ? "home.collapse" : "home.read") }}</span>
-        <ChevronDownIcon class="icon" aria-hidden="true" />
-      </button>
+      <div v-if="story.hasContent" class="dispatch-actions">
+        <button
+          type="button"
+          class="dispatch-read"
+          :aria-expanded="bodyOpen"
+          :aria-controls="bodyId"
+          @click="toggleBody"
+        >
+          <span>{{ t(bodyOpen ? "home.collapse" : "home.read") }}</span>
+          <ChevronDownIcon class="icon" aria-hidden="true" />
+        </button>
+        <button
+          v-if="canTranslate"
+          type="button"
+          class="dispatch-translate"
+          :class="{ 'is-open': translationOpen && translationReady }"
+          :disabled="translationStatus === 'pending'"
+          :aria-expanded="translationOpen && translationReady"
+          :aria-controls="translationSectionId"
+          :aria-busy="translationStatus === 'pending'"
+          @click="toggleTranslation"
+        >
+          <LanguageIcon class="icon" aria-hidden="true" />
+          <span>{{ translationButtonLabel }}</span>
+        </button>
+      </div>
     </div>
 
     <div v-if="photos.length" class="dispatch-media">

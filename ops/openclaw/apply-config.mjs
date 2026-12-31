@@ -1,5 +1,5 @@
-// Install the Editor Agent's prompts, skill and tool into the local OpenClaw gateway.
-// v2 has one agent only: knot-intel. There are no internal agents, admin agent or cron.
+// Install Knot's internal agent prompts, skills and tools into the local OpenClaw gateway.
+// The Editor Agent reviews submissions; the Translation Agent translates public cards on demand.
 
 import { chmod, copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";

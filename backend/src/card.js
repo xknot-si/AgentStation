@@ -1,3 +1,5 @@
+import { translationSourceOf } from "./translationSource.js";
+
 function recordText(detail, key) {
   if (!detail || typeof detail !== "object") return "";
   return typeof detail[key] === "string" ? detail[key].trim() : "";
@@ -69,6 +71,7 @@ export function toRecord(row, { files = [], author } = {}) {
   ];
   const videos = (Array.isArray(row.videos) ? row.videos : []).map(videoOf).filter(Boolean);
   const createdAt = when(row.created_at);
+  const source = translationSourceOf(row);
   const record = {
     id: row.id,
     kMeta: {
@@ -78,6 +81,8 @@ export function toRecord(row, { files = [], author } = {}) {
       topics: recordTopics(row.detail),
       note: recordText(row.detail, "note"),
       language: recordText(row.detail, "language"),
+      sourceLanguage: source?.language || "",
+      sourceHash: source?.hash || "",
       verdict: row.verdict || "pending",
       rejectReason: row.reject_reason || null,
       createdAt,

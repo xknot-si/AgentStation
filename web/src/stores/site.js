@@ -23,6 +23,7 @@ export const useSiteStore = defineStore("site", {
     site: { ...INITIAL_SITE, ...(cachedSite || {}) },
     defaultLocale: cachedLocale || DEFAULT_SITE_LOCALE,
     subscription: { ...INITIAL_SUBSCRIPTION },
+    translationEnabled: false,
     boardVersion: null,
     // 有本机快照就先画；没有快照时等一次 /api/web/site。
     ready: Boolean(cachedBoard),
@@ -52,6 +53,9 @@ export const useSiteStore = defineStore("site", {
           if (typeof data.defaultLocale === "string" && data.defaultLocale) this.defaultLocale = data.defaultLocale;
           if (data.subscription && typeof data.subscription === "object") {
             this.subscription = { ...INITIAL_SUBSCRIPTION, ...data.subscription };
+          }
+          if (data.translation && typeof data.translation === "object") {
+            this.translationEnabled = Boolean(data.translation.enabled);
           }
           if (typeof data.boardVersion === "string") this.boardVersion = data.boardVersion;
           this.loaded = true;

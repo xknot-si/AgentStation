@@ -10,6 +10,12 @@
       "employee": "Intel",
       "skills": ["knot-intel"],
       "allowAgents": []
+    },
+    {
+      "id": "knot-translate",
+      "employee": "Translator",
+      "skills": [],
+      "allowAgents": []
     }
   ]
 }

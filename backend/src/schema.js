@@ -1,6 +1,6 @@
-// v2 only reads the v2 schema. Refuse to boot against a v1 database instead of
+// Refuse to boot against a database whose generation this backend does not own instead of
 // failing later in the middle of a request.
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export async function assertSchemaVersion(pool) {
   const { rows } = await pool.query("SELECT version FROM schema_version LIMIT 1");

@@ -14,6 +14,7 @@ import { adminRouter } from "./routes/admin.js";
 import { adminPageRouter } from "./routes/adminPage.js";
 import { webRouter } from "./routes/web.js";
 import { resumePendingReviews } from "./intel.js";
+import { resumePendingTranslations } from "./translations.js";
 import { loadSystemPolicy, publicBoardEnabled } from "./system.js";
 import { createHtmlRenderer } from "./pageHtml.js";
 import { renderRobots, renderSitemap } from "./siteHtml.js";
@@ -239,6 +240,7 @@ let editorEmailPoller = null;
 const server = app.listen(bootstrap.port, bootstrap.bindHost, () => {
   console.log(`knot-backend listening on ${bootstrap.bindHost}:${bootstrap.port}`);
   resumePendingReviews(pool).catch((error) => console.error(error));
+  resumePendingTranslations(pool).catch((error) => console.error(error));
   // 邮件订阅的新内容摘要：开关与 SMTP 都就绪时才真正发信，作业自己每分钟看一次。
   subscriptionDigest = startSubscriptionDigest({
     pool,

@@ -67,7 +67,14 @@
     "shareSystemFailed": "開啟應用程式清單失敗，請重試",
     "enlargeImageNth": "放大第 {n} 張圖片，共 {total} 張",
     "read": "閱讀全文",
-    "collapse": "收合"
+    "collapse": "收合",
+    "translate": "翻譯",
+    "translating": "翻譯中",
+    "showTranslation": "顯示譯文",
+    "hideTranslation": "隱藏譯文",
+    "retryTranslation": "重試翻譯",
+    "aiTranslation": "AI 翻譯 · {language}",
+    "translationFailed": "翻譯失敗，請重試。"
   },
   "locale": {
     "label": "語言區域",
@@ -80,6 +87,7 @@
     "too_many": "操作太頻繁，請稍後再試",
     "process_unavailable": "資訊處理暫時無法使用，請稍後再提交",
     "not_found": "沒有找到",
+    "bad_language": "不支援這個語種",
     "bad_email": "郵箱地址不正確",
     "mail_unavailable": "站點的郵件發送還沒有設定好",
     "mail_failed": "郵件沒有寄出，請稍後再試"

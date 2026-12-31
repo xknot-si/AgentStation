@@ -10,6 +10,7 @@
 
 - 邮件投稿：一封邮件是一条投稿，正文和附件先进入隐藏的待审记录。
 - 审核：OpenClaw Editor Agent（默认 `knot-intel`）审核；通过后公开并回信，拒绝时回信说明原因。
+- 翻译：OpenClaw Translation Agent（默认 `knot-translate`）在读者点击时按需翻译公开卡片正文；译文以 Markdown 按源文版本缓存，不阻塞发布与阅读，也不替代原文。
 - 公开阅读：`/discover` 信息流、Paper Signal 纸面排版、Index 分类与话题筛选、图片/音频/视频、附件下载、分享链接与分享长图。
 - 邮件订阅：确认、退订、内容摘要和失败重试。
 - 管理：`/admin` 仅本机或同一内网可用，使用 `KNOT_ADMIN_TOKEN`。
@@ -24,12 +25,13 @@
                                                └─ 拒绝 → 保持隐藏并回信
 
 访客 → /discover ← PostgreSQL + 本机上传存储
+访客 → 卡片「翻译」→ Translation Agent（异步）→ translations 缓存
 访客 → 邮件订阅 → 确认 → 内容摘要 / 退订
 ```
 
 ## 组成
 
-- `backend/`：Node.js / Express 单体；邮件投稿、订阅、公开接口、管理接口和 Editor Agent 接入。
+- `backend/`：Node.js / Express 单体；邮件投稿、订阅、公开接口、管理接口，以及 Editor / Translation Agent 接入。
 - `web/`：Vue 3 + Pinia + Vue Router 的公开页面。
 - `admin/`：仅内网提供的静态管理页面。
 - `packages/`：配置、地区语言、Markdown 等共享包。
@@ -41,7 +43,7 @@
 - Node.js 22 或更高版本（`.nvmrc` 为 22）
 - PostgreSQL
 - IMAP 邮箱或 AgentMail 等收信配置
-- 投稿的自动审核需要 OpenClaw Editor Agent 和对应模型服务；未配置审核流程时，待审内容不会自动公开
+- 投稿的自动审核需要 OpenClaw Editor Agent，卡片的按需翻译需要 OpenClaw Translation Agent；两者都依赖对应的模型服务
 
 ## 本地开发
 
@@ -63,7 +65,7 @@ npm run build:web
 
 ## 数据库与版本
 
-当前版本为 `2.1.0`，数据库结构版本为 `2`。v2 不读取 v1 结构。
+当前版本为 `2.1.0`，数据库结构版本为 `3`。v3 从 v2 升级时新增 `translations` 表，仍不读取 v1 结构。
 
 全新数据库：
 

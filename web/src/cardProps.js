@@ -8,6 +8,8 @@ export function cardProps(item) {
     category: meta.category || "",
     topics: meta.topics || [],
     language: meta.language || "",
+    sourceLanguage: meta.sourceLanguage || "",
+    sourceHash: meta.sourceHash || "",
     images: item?.images || [],
     audio: item?.audio || [],
     videos: item?.videos || [],

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sync the single Editor Agent (knot-intel) into the local OpenClaw gateway.
+# Sync Knot's internal agents (Editor and Translator) into the local OpenClaw gateway.
 # OPENCLAW_ENABLE_PROCESS=1 also writes the agent id into platform.env and restarts Backend.
 set -euo pipefail
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
@@ -120,7 +120,8 @@ ensure_line() {
   fi
 }
 ensure_line OPENCLAW_INTEL_AGENT knot-intel
+ensure_line OPENCLAW_TRANSLATE_AGENT knot-translate
 ensure_line OPENCLAW_BIN openclaw
 ensure_line OPENCLAW_PROCESS_TIMEOUT 120
 launchctl kickstart -k "gui/$(id -u)/$(knot_label platform)" 2>/dev/null || true
-echo "OK: Knot Backend 会调用 knot-intel 审核邮件投稿。"
+echo "OK: Knot Backend 会调用 knot-intel 审核邮件投稿，调用 knot-translate 按需翻译卡片。"

@@ -634,6 +634,25 @@ const PLATFORM_KEYS = [
     desc: "同一条记录里同时转写几张图片。",
   },
   { key: "OPENCLAW_INTEL_AGENT", group: "agent", type: "string", default: "knot-intel", desc: "情报智能体名。" },
+  { key: "OPENCLAW_TRANSLATE_AGENT", group: "agent", type: "string", default: "knot-translate", desc: "翻译智能体名。" },
+  {
+    key: "OPENCLAW_TRANSLATE_TIMEOUT",
+    group: "agent",
+    type: "int",
+    default: 90,
+    min: 10,
+    max: 600,
+    desc: "一次翻译调用的上限（秒）。卡片按需翻译，最多自动重试一次。",
+  },
+  {
+    key: "KNOT_TRANSLATION_CONCURRENCY",
+    group: "agent",
+    type: "int",
+    default: 2,
+    min: 1,
+    max: 8,
+    desc: "翻译队列同时处理几条。和 Editor 的审核队列分开，互不占用并发。",
+  },
 
   // ---- 管理令牌 ----
   {

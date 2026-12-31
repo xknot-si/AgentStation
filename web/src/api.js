@@ -80,6 +80,20 @@ export function getInformation(id) {
   return request(intelPath(id));
 }
 
+// 按需翻译：POST 确保一个目标语译文存在（命中缓存会立即返回，否则入队）；
+// GET 只读状态，由卡片轮询。翻译 agent 不在请求线程里跑。
+export function ensureTranslation(id, lang) {
+  return request(intelPath(id, "/translation"), {
+    method: "POST",
+    body: JSON.stringify({ lang: String(lang || "") }),
+  });
+}
+
+export function fetchTranslation(id, lang) {
+  const query = new URLSearchParams({ lang: String(lang || "") });
+  return request(`${intelPath(id, "/translation")}?${query.toString()}`);
+}
+
 export function getToday() {
   return request("/api/web/today");
 }

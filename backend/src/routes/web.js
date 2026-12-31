@@ -4,9 +4,11 @@ import { Router } from "express";
 import fs from "node:fs";
 import path from "node:path";
 import { countTodayIntel, listPublicIntel, loadPublicIntel, presentIntelRows } from "../intel.js";
+import { ensureTranslation, getTranslationState } from "../translations.js";
+import { translateAgentId } from "../agents/translate.js";
 import { listFacets } from "../facets.js";
 import { brandView, siteTimeZone } from "../profile.js";
-import { DEFAULT_SITE_LOCALE, parseLocale } from "@knot/locale";
+import { DEFAULT_SITE_LOCALE, isLocale, parseLocale } from "@knot/locale";
 import { publicBoardEnabled, siteConfig } from "../system.js";
 import { ensureUploadDir, ensureCardImage } from "../uploads.js";
 import { ensureSharePoster } from "../sharePoster.js";
@@ -26,6 +28,9 @@ const INTEL_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
 const ANON_CACHE = "public, max-age=10";
 const MEDIA_CACHE = "public, max-age=86400";
 const SUBSCRIBE_RATE = { limit: 8, windowMs: 10 * 60_000 };
+// Only cache misses/resets count. A reader clicking through cards should not
+// spend the generation quota on translations that are already cached.
+const TRANSLATION_RATE = { limit: 20, windowMs: 60_000 };
 
 function intelRecord(row) {
   return { role: "intel", ...row };
@@ -56,6 +61,7 @@ export function webRouter({
       brand: brandView(site),
       defaultLocale: parseLocale(site?.locale) || DEFAULT_SITE_LOCALE,
       subscription: { enabled: Boolean(subscriptionEnabled), mailReady: localMailReady() },
+      translation: { enabled: Boolean(translateAgentId()) },
     };
   };
 
@@ -116,6 +122,52 @@ export function webRouter({
     const record = await loadPublicIntel(pool, req.params.id);
     if (!record) return res.status(404).json({ error: "not_found" });
     res.json(intelRecord(record));
+  });
+
+  const translationError = (res, error) => {
+    if (error?.code === "too_many") {
+      if (error.retryAfter) res.set("Retry-After", String(error.retryAfter));
+      return res.status(429).json({ error: "too_many" });
+    }
+    if (error?.code === "not_found") return res.status(404).json({ error: "not_found" });
+    if (error?.code !== "translation_unavailable") console.error(error);
+    return res.status(503).json({ error: "process_unavailable" });
+  };
+
+  router.get("/intel/:id/translation", async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const id = String(req.params.id || "");
+    if (!INTEL_ID.test(id)) return res.status(404).json({ error: "not_found" });
+    const lang = String(req.query.lang || "").trim();
+    if (!isLocale(lang)) return res.status(400).json({ error: "bad_language" });
+    try {
+      return res.json(await getTranslationState(pool, id, lang));
+    } catch (error) {
+      return translationError(res, error);
+    }
+  });
+
+  router.post("/intel/:id/translation", async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const id = String(req.params.id || "");
+    if (!INTEL_ID.test(id)) return res.status(404).json({ error: "not_found" });
+    const lang = String(req.body?.lang || "").trim();
+    if (!isLocale(lang)) return res.status(400).json({ error: "bad_language" });
+    const clientKey = `translation:${req.ip || req.socket?.remoteAddress || "local"}`;
+    try {
+      const state = await ensureTranslation(pool, id, lang, {
+        onGenerate: () => {
+          if (allow(clientKey, TRANSLATION_RATE.limit, TRANSLATION_RATE.windowMs)) return;
+          const error = new Error("too_many");
+          error.code = "too_many";
+          error.retryAfter = retryAfterSeconds(clientKey, TRANSLATION_RATE.windowMs);
+          throw error;
+        },
+      });
+      return res.status(state.status === "pending" ? 202 : 200).json(state);
+    } catch (error) {
+      return translationError(res, error);
+    }
   });
 
   router.get("/intel/:id/share", async (req, res) => {

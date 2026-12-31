@@ -27,7 +27,7 @@ export function intelAgentId() {
   return id || null;
 }
 
-function openclawBin() {
+export function openclawBin() {
   return process.env.OPENCLAW_BIN || "openclaw";
 }
 
@@ -78,7 +78,7 @@ function asObject(slice) {
 // 交给 intel.js 的 error.message 就是失败码，所以这里只能抛码，不能抛解析器的原话。
 // 宽松解析也救不回来时同样收成 agent_bad_json——否则一个语法错误会绕过修复回合，
 // 还会把 "Unexpected token ..." 当成失败码写进评审记录。
-function jsonObjectOf(text, { fenced = false, code = "agent_bad_json", detail = "" } = {}) {
+export function jsonObjectOf(text, { fenced = false, code = "agent_bad_json", detail = "" } = {}) {
   const slice = jsonSlice(text, fenced);
   const value = parseStrict(slice) || asObject(slice);
   if (value) return value;
@@ -641,7 +641,7 @@ function repairMessage(previous, error) {
   ].join("\n");
 }
 
-async function askAgent({ bin, agent, sessionKey, message, timeoutSec }) {
+export async function askAgent({ bin, agent, sessionKey, message, timeoutSec }) {
   // 消息里可能有附件转写与用户正文，落临时文件而不是命令行参数：参数有长度上限，
   // 也会出现在进程列表里。临时目录只给当前用户。
   const dir = await mkdtemp(path.join(os.tmpdir(), "knot-agent-"));
@@ -703,7 +703,7 @@ async function askForReply({ bin, agent, sessionKey, message, budgets, deadline 
 const prunable = new Set();
 let pruneTimer = null;
 
-function queueSessionPrune(agent, key) {
+export function queueSessionPrune(agent, key) {
   if (!agent || !key) return;
   if (String(process.env.OPENCLAW_PRUNE_SESSIONS || "") === "0") return;
   prunable.add(`${agent}:${key}`);

@@ -67,7 +67,14 @@
     "shareSystemFailed": "Couldn't open the app list. Try again.",
     "enlargeImageNth": "Enlarge image {n} of {total}",
     "read": "Read",
-    "collapse": "Collapse"
+    "collapse": "Collapse",
+    "translate": "Translate",
+    "translating": "Translating",
+    "showTranslation": "Show translation",
+    "hideTranslation": "Hide translation",
+    "retryTranslation": "Retry translation",
+    "aiTranslation": "AI translation · {language}",
+    "translationFailed": "Translation failed — try again."
   },
   "locale": {
     "label": "Language",
@@ -80,6 +87,7 @@
     "too_many": "Too many attempts — wait a moment and try again",
     "process_unavailable": "Processing is unavailable. Try again later",
     "not_found": "Not found",
+    "bad_language": "That language isn't available",
     "bad_email": "That email address doesn't look right",
     "mail_unavailable": "This site hasn't finished setting up email",
     "mail_failed": "The email couldn't be sent — try again later"
