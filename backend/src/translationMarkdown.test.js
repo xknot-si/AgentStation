@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { validateTranslatedMarkdown } from "./translationMarkdown.js";
+import { splitMarkdownForTranslation, validateTranslatedMarkdown } from "./translationMarkdown.js";
 
 function ok(source, translated) {
   assert.deepEqual(validateTranslatedMarkdown(source, translated), { ok: true });
@@ -68,4 +68,37 @@ test("plain text cannot turn into Markdown, nor can new HTML appear", () => {
 test("empty and unreasonably long translations are rejected", () => {
   bad("hello", "   ", "empty_translation");
   bad("hello", "a".repeat(5000), "translation_too_long");
+});
+
+test("long Markdown is split at block boundaries and the joined source keeps its structure", () => {
+  const source = [
+    "# Long title",
+    "",
+    "First paragraph with **emphasis** and a [link](https://example.com/a).",
+    "",
+    "Second paragraph that is intentionally long enough to take its own unit.",
+    "",
+    "```js",
+    "const first = 1;",
+    "",
+    "const second = 2;",
+    "```",
+    "",
+    "## Last section",
+    "",
+    "Closing paragraph.",
+  ].join("\n");
+  const chunks = splitMarkdownForTranslation(source, { maxChars: 100 });
+  assert.ok(chunks.length > 1, chunks);
+  for (const chunk of chunks) {
+    assert.equal((chunk.match(/^```/gm) || []).length % 2, 0, "a code fence was split");
+  }
+  assert.ok(chunks.some((chunk) => chunk.includes("const first = 1;\n\nconst second = 2;")));
+  assert.deepEqual(validateTranslatedMarkdown(source, chunks.join("\n\n")), { ok: true });
+});
+
+test("a small document and an oversized paragraph stay in one piece", () => {
+  assert.deepEqual(splitMarkdownForTranslation("# Title\n\nShort."), ["# Title\n\nShort."]);
+  const paragraph = "word ".repeat(300).trim();
+  assert.deepEqual(splitMarkdownForTranslation(paragraph, { maxChars: 200 }), [paragraph]);
 });

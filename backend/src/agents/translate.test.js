@@ -107,3 +107,60 @@ test(
     assert.equal(calls, 2);
   })
 );
+
+function sourceFromPrompt(message) {
+  const start = message.indexOf("<source>\n");
+  const end = message.lastIndexOf("\n</source>");
+  return message.slice(start + "<source>\n".length, end);
+}
+
+test(
+  "a long document is translated in parallel chunks and rejoined",
+  withPruneOff(async () => {
+    const paragraph = "这是一段用于测试分段翻译正文，包含 **重点** 和普通叙述。";
+    const longSource = [
+      "# 长文标题",
+      "",
+      ...Array.from({ length: 10 }, (_, index) => `第 ${index + 1} 段：${paragraph}${paragraph}${paragraph}${paragraph}`),
+    ].join("\n\n");
+    const calls = [];
+    const result = await runTranslationAgent({
+      agent: "knot-translate-test",
+      sourceLang: "zh",
+      targetLang: "en",
+      sourceBody: longSource,
+      ask: async (args) => {
+        calls.push(args);
+        // Identity is a valid translation for this structure-only test.
+        return { text: JSON.stringify({ body: sourceFromPrompt(args.message) }), model: "test-model" };
+      },
+    });
+    assert.ok(calls.length > 1, String(calls.length));
+    assert.ok(calls.every((call) => /个片段/.test(call.message)));
+    assert.ok(calls.some((call) => call.message.includes("第 1/")));
+    assert.ok(result.chunks > 1);
+    assert.ok(result.body.includes("第 1 段"));
+    assert.ok(result.body.includes("第 10 段"));
+    assert.equal(result.fallback, undefined);
+  })
+);
+
+test(
+  "a transient empty OpenClaw turn is retried in a fresh session",
+  withPruneOff(async () => {
+    let calls = 0;
+    const result = await runTranslationAgent({
+      agent: "knot-translate-test",
+      sourceLang: "zh",
+      targetLang: "en",
+      sourceBody: SOURCE,
+      ask: async () => {
+        calls += 1;
+        if (calls === 1) throw new Error("agent_failed");
+        return { text: JSON.stringify({ body: GOOD }), model: "test-model" };
+      },
+    });
+    assert.equal(calls, 2);
+    assert.equal(result.body, GOOD);
+  })
+);

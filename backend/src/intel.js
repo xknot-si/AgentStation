@@ -15,6 +15,7 @@ import { emailSenderOf, emailSubmissionOf } from "./emailMeta.js";
 import { deliverSubmissionReply } from "./submissionReplies.js";
 import { enqueueSubscriptionDeliveries, subscriptionsCanSend } from "./subscriptions.js";
 import { touchDiscoverBoard } from "./discoverPublish.js";
+import { prewarmTranslations } from "./translations.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -287,6 +288,9 @@ export async function judgeIntel(pool, id, options = {}) {
       );
     }
     touchDiscoverBoard();
+    void prewarmTranslations(pool, id).catch((error) =>
+      console.error(`[translation] prewarm ${id}: ${String(error?.message || error).slice(0, 200)}`)
+    );
   }
   return loadPresentedIntel(pool, id);
 }

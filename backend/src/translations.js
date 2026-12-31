@@ -1,4 +1,4 @@
-import { isLocale } from "@knot/locale";
+import { LOCALES, isLocale } from "@knot/locale";
 import {
   MAX_TRANSLATION_SOURCE,
   TRANSLATION_PROMPT_VERSION,
@@ -86,7 +86,7 @@ export async function getTranslationState(pool, intelId, targetLangValue) {
 
 // Count only requests that may actually invoke the agent. Cache hits and
 // already-running jobs do not consume the caller's quota.
-export async function ensureTranslation(pool, intelId, targetLangValue, { onGenerate } = {}) {
+export async function ensureTranslation(pool, intelId, targetLangValue, { onGenerate, prewarm = false } = {}) {
   const targetLang = targetLanguageOf(targetLangValue);
   const row = await loadPublicRow(pool, intelId);
   const source = translationSourceOf(row);
@@ -99,7 +99,7 @@ export async function ensureTranslation(pool, intelId, targetLangValue, { onGene
   if (existing) {
     if (existing.status === "ready" && existing.body_md) return stateOf(existing, source, targetLang);
     if (existing.status === "pending" || existing.status === "running") {
-      enqueueTranslation(pool, existing.id);
+      enqueueTranslation(pool, existing.id, { prewarm });
       return stateOf(existing, source, targetLang);
     }
     if (!translateAgentId()) throw fail("translation_unavailable");
@@ -113,11 +113,13 @@ export async function ensureTranslation(pool, intelId, targetLangValue, { onGene
       [existing.id]
     );
     if (reset.rows[0]) {
-      enqueueTranslation(pool, existing.id);
+      enqueueTranslation(pool, existing.id, { prewarm });
       return stateOf(reset.rows[0], source, targetLang);
     }
     const raced = await loadTranslationRow(pool, intelId, targetLang, source.hash);
-    if (raced?.status === "pending") enqueueTranslation(pool, raced.id);
+    if (raced?.status === "pending" || raced?.status === "running") {
+      enqueueTranslation(pool, raced.id, { prewarm });
+    }
     return stateOf(raced, source, targetLang);
   }
 
@@ -131,41 +133,51 @@ export async function ensureTranslation(pool, intelId, targetLangValue, { onGene
     [intelId, targetLang, source.language, source.hash, translateAgentId(), TRANSLATION_PROMPT_VERSION]
   );
   if (inserted.rows[0]) {
-    enqueueTranslation(pool, inserted.rows[0].id);
+    enqueueTranslation(pool, inserted.rows[0].id, { prewarm });
     return stateOf(inserted.rows[0], source, targetLang);
   }
   // Another request inserted the same key between our SELECT and INSERT.
   const raced = await loadTranslationRow(pool, intelId, targetLang, source.hash);
-  if (raced?.status === "pending") enqueueTranslation(pool, raced.id);
+  if (raced?.status === "pending" || raced?.status === "running") {
+    enqueueTranslation(pool, raced.id, { prewarm });
+  }
   return stateOf(raced, source, targetLang);
 }
 
 // ---- queue ----------------------------------------------------------------
 
-const queue = [];
-const queued = new Set();
-const running = new Set();
-let pumping = false;
-let queuePool = null;
-
-function enqueueTranslation(pool, id) {
-  if (!translateAgentId() || !id) return;
-  if (queued.has(id) || running.has(id)) return;
-  queued.add(id);
-  queue.push(id);
-  queuePool = queuePool || pool;
-  pumpTranslations();
+function makeQueue(concurrency) {
+  return { ids: [], queued: new Set(), concurrency, pumping: false };
 }
 
-function pumpTranslations() {
-  if (pumping) return;
-  pumping = true;
+const primaryQueue = makeQueue(TRANSLATION_CONCURRENCY);
+const prewarmQueue = makeQueue(1);
+const running = new Set();
+let queuePool = null;
+
+function enqueueTranslation(pool, id, { prewarm = false } = {}) {
+  if (!translateAgentId() || !id) return;
+  const targetQueue = prewarm ? prewarmQueue : primaryQueue;
+  if (running.has(id) || targetQueue.queued.has(id)) return;
+  // A user click may promote a prewarmed waiting card into the primary queue.
+  // Background prewarm, on the other hand, never queues work already waiting
+  // for a reader.
+  if (prewarm && primaryQueue.queued.has(id)) return;
+  targetQueue.queued.add(id);
+  targetQueue.ids.push(id);
+  queuePool = queuePool || pool;
+  pumpTranslationQueue(targetQueue);
+}
+
+function pumpTranslationQueue(targetQueue) {
+  if (targetQueue.pumping) return;
+  targetQueue.pumping = true;
   let active = 0;
   const step = () => {
-    while (active < TRANSLATION_CONCURRENCY) {
-      const id = queue.shift();
+    while (active < targetQueue.concurrency) {
+      const id = targetQueue.ids.shift();
       if (!id) break;
-      queued.delete(id);
+      targetQueue.queued.delete(id);
       if (running.has(id)) continue;
       running.add(id);
       active += 1;
@@ -182,7 +194,7 @@ function pumpTranslations() {
       };
       void run();
     }
-    if (active === 0 && queue.length === 0) pumping = false;
+    if (active === 0 && targetQueue.ids.length === 0) targetQueue.pumping = false;
   };
   step();
 }
@@ -261,4 +273,58 @@ export async function resumePendingTranslations(pool) {
   queuePool = queuePool || pool;
   for (const row of rows) enqueueTranslation(pool, row.id);
   return rows.length;
+}
+
+// Publish-time and startup prewarm. They use a one-worker background queue so
+// a reader click still gets a worker of its own if a prewarm job is running.
+export async function prewarmTranslations(pool, intelId) {
+  if (!translateAgentId()) return [];
+  let row;
+  try {
+    row = await loadPublicRow(pool, intelId);
+  } catch (error) {
+    if (error?.code === "not_found") return [];
+    throw error;
+  }
+  const source = translationSourceOf(row);
+  if (!source) return [];
+  const states = [];
+  for (const targetLang of LOCALES) {
+    if (sameLanguage(source.language, targetLang)) continue;
+    try {
+      states.push(await ensureTranslation(pool, intelId, targetLang, { prewarm: true }));
+    } catch (error) {
+      if (error?.code !== "translation_unavailable") {
+        console.error(
+          `[translation] prewarm ${intelId} ${targetLang}: ${String(error?.message || error).slice(0, 200)}`
+        );
+      }
+    }
+  }
+  return states;
+}
+
+const PREWARM_RECENT_LIMIT = 10;
+
+export async function prewarmRecentTranslations(pool, limit = PREWARM_RECENT_LIMIT) {
+  if (!translateAgentId()) return 0;
+  const bounded = Math.max(0, Math.min(50, Math.floor(Number(limit) || 0)));
+  if (!bounded) return 0;
+  const { rows } = await pool.query(
+    `SELECT id FROM intel
+      WHERE verdict = 'passed' AND is_public
+      ORDER BY created_at DESC, id DESC
+      LIMIT $1`,
+    [bounded]
+  );
+  let jobs = 0;
+  for (const row of rows) {
+    try {
+      const states = await prewarmTranslations(pool, row.id);
+      jobs += states.filter((state) => state?.status === "pending" || state?.status === "running").length;
+    } catch (error) {
+      console.error(`[translation] prewarm ${row.id}: ${String(error?.message || error).slice(0, 200)}`);
+    }
+  }
+  return jobs;
 }

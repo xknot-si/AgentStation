@@ -642,7 +642,7 @@ const PLATFORM_KEYS = [
     default: 90,
     min: 10,
     max: 600,
-    desc: "一次翻译调用的上限（秒）。卡片按需翻译，最多自动重试一次。",
+    desc: "一次模型翻译调用的上限（秒）。长文会按 Markdown 块并发翻译，每个分块调用单独受此限制。",
   },
   {
     key: "KNOT_TRANSLATION_CONCURRENCY",

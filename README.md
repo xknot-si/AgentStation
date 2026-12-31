@@ -10,7 +10,7 @@
 
 - 邮件投稿：一封邮件是一条投稿，正文和附件先进入隐藏的待审记录。
 - 审核：OpenClaw Editor Agent（默认 `knot-intel`）审核；通过后公开并回信，拒绝时回信说明原因。
-- 翻译：OpenClaw Translation Agent（默认 `knot-translate`）在读者点击时按需翻译公开卡片正文；译文以 Markdown 按源文版本缓存，不阻塞发布与阅读，也不替代原文。
+- 翻译：OpenClaw Translation Agent（默认 `knot-translate`）翻译公开卡片正文；长文按 Markdown 块并发翻译，新发布与最近卡片会后台预热，译文以 Markdown 按源文版本缓存。读者点击时优先命中缓存，不阻塞发布与阅读，也不替代原文。
 - 公开阅读：`/discover` 信息流、Paper Signal 纸面排版、Index 分类与话题筛选、图片/音频/视频、附件下载、分享链接与分享长图。
 - 邮件订阅：确认、退订、内容摘要和失败重试。
 - 管理：`/admin` 仅本机或同一内网可用，使用 `KNOT_ADMIN_TOKEN`。

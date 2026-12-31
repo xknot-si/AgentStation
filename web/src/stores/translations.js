@@ -8,7 +8,8 @@ import { translationKey } from "../translation.js";
 
 const POLL_FIRST_MS = 600;
 const POLL_MAX_MS = 1600;
-const MAX_POLL_MS = 240000;
+const POLL_MAX_DELAY_MS = 3000;
+const MAX_POLL_MS = 600000;
 
 const timers = new Map();
 const inflight = new Map();
@@ -43,7 +44,7 @@ function startPolling(store, key, postId, targetLang, sourceHash) {
     const next = store.entries[key];
     if (!next || next.status !== "pending") return;
     count += 1;
-    const delay = Math.min(POLL_MAX_MS, POLL_FIRST_MS + count * 150);
+    const delay = Math.min(POLL_MAX_DELAY_MS, POLL_FIRST_MS + count * 150);
     const timer = setTimeout(() => {
       void tick();
     }, delay);
