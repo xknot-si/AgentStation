@@ -1,0 +1,107 @@
+{
+  "app": {
+    "loading": "正在進入",
+    "skipToContent": "跳到主要內容"
+  },
+  "discover": {
+    "pageTitle": "發現"
+  },
+  "brand": {
+    "xknotHome": "XKnot · {name} 首頁"
+  },
+  "owner": {
+    "open": "查看 {name} 的主理人資訊",
+    "title": "主理人",
+    "site": "站點",
+    "siteLink": "開啟站點",
+    "close": "關閉",
+    "empty": "本站還沒有填寫主理人資訊。"
+  },
+  "nav": {
+    "todayPosts": "今日 {n} 條",
+    "todayUnknown": "今日 — 條"
+  },
+  "home": {
+    "empty": "還沒有資訊",
+    "videoOpenExternal": "跳轉觀看",
+    "file": "檔案",
+    "filePrechecked": "預審通過",
+    "fileNoteJoin": "，{note}",
+    "image": "圖片",
+    "imageViewer": "檢視大圖",
+    "imagePrev": "上一張圖片",
+    "imageNext": "下一張圖片",
+    "imageClose": "關閉大圖",
+    "imageCount": "第 {n} 張，共 {total} 張",
+    "imageFailed": "圖片載入失敗",
+    "photoAlt": "{label}（第 {n} 張，共 {total} 張）",
+    "photoAltPlain": "第 {n} 張，共 {total} 張",
+    "audio": "音訊",
+    "video": "影片",
+    "videoPlay": "播放影片：{label}",
+    "formText": "文字",
+    "formImage": "圖文",
+    "formVideo": "影片",
+    "author": "使用者",
+    "justNow": "剛剛",
+    "minutesAgo": "{n}分鐘",
+    "hoursAgo": "{n}小時",
+    "daysAgo": "{n}天",
+    "postedOn": "{month}月{day}日",
+    "more": "更多",
+    "less": "收起",
+    "loadMore": "載入更多",
+    "loadingMore": "正在載入",
+    "noMore": "沒有更多了",
+    "share": "分享",
+    "shareTitle": "分享這則資訊",
+    "shareClose": "關閉分享",
+    "shareCopyLink": "複製連結",
+    "shareLinkCopied": "已複製",
+    "shareLinkManual": "複製失敗，請長按或選取下面的連結",
+    "shareSaveImage": "儲存長圖",
+    "shareImageDone": "長圖已儲存",
+    "shareImageFailed": "長圖沒做成，請重試",
+    "shareSystem": "其他應用",
+    "shareSystemFailed": "開啟應用程式清單失敗，請重試",
+    "enlargeImageNth": "放大第 {n} 張圖片，共 {total} 張"
+  },
+  "locale": {
+    "label": "語言區域",
+    "current": "語言區域，{name}",
+    "zh-CN": "简体中文",
+    "zh-TW": "繁體中文",
+    "en": "English"
+  },
+  "error": {
+    "too_many": "操作太頻繁，請稍後再試",
+    "process_unavailable": "資訊處理暫時無法使用，請稍後再提交",
+    "not_found": "沒有找到",
+    "bad_email": "郵箱地址不正確",
+    "mail_unavailable": "站點的郵件發送還沒有設定好",
+    "mail_failed": "郵件沒有寄出，請稍後再試"
+  },
+  "subscribe": {
+    "open": "郵件訂閱",
+    "title": "郵件訂閱",
+    "lead": "留下郵箱，{name} 有新內容時收到一封摘要郵件。",
+    "email": "郵箱地址",
+    "placeholder": "you@example.com",
+    "submit": "訂閱",
+    "sending": "正在發送",
+    "sentTitle": "請查收郵件",
+    "sent": "如果這個郵箱還沒有訂閱，確認郵件已經發出。請點開郵件裡的連結完成訂閱。",
+    "again": "換個郵箱",
+    "close": "關閉",
+    "privacy": "只有確認後才會收到郵件。每封郵件底部都有退訂連結。"
+  },
+  "filter": {
+    "title": "篩選",
+    "clear": "清除篩選",
+    "categories": "類型",
+    "topics": "熱門標籤",
+    "none": "暫無可選標籤",
+    "more": "更多",
+    "less": "收起"
+  }
+}

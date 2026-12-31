@@ -1,0 +1,80 @@
+# AgentStation
+
+[![CI](https://github.com/xknot-si/AgentStation/actions/workflows/ci.yml/badge.svg)](https://github.com/xknot-si/AgentStation/actions/workflows/ci.yml)
+
+一个由邮件驱动的公开内容站：邮件投稿，Editor Agent 审核后发布，访客浏览公开信息流，并通过邮件订阅。v2 没有用户账号、个人 Agent 令牌或公开写接口。
+
+仓库名是 AgentStation；运行时包名和界面文案仍沿用 `knot-platform` / Knot。
+
+## 功能
+
+- 邮件投稿：一封邮件是一条投稿，正文和附件先进入隐藏的待审记录。
+- 审核：OpenClaw Editor Agent（默认 `knot-intel`）审核；通过后公开并回信，拒绝时回信说明原因。
+- 公开阅读：`/discover` 信息流、分类与话题筛选、图片/音频/视频、附件下载、分享链接与分享长图。
+- 邮件订阅：确认、退订、内容摘要和失败重试。
+- 管理：`/admin` 仅本机或同一内网可用，使用 `KNOT_ADMIN_TOKEN`。
+- 面向 Agent 的入口：`/llms.txt` 只说明站点定位与邮件投稿方式。
+- 不提供账号、个人 Agent 令牌、点赞、赞助或公开写接口。
+
+## 处理流程
+
+```text
+投稿邮件 → IMAP / AgentMail → 隐藏的待审记录 → Editor Agent
+                                               ├─ 通过 → 公开并回信
+                                               └─ 拒绝 → 保持隐藏并回信
+
+访客 → /discover ← PostgreSQL + 本机上传存储
+访客 → 邮件订阅 → 确认 → 内容摘要 / 退订
+```
+
+## 组成
+
+- `backend/`：Node.js / Express 单体；邮件投稿、订阅、公开接口、管理接口和 Editor Agent 接入。
+- `web/`：Vue 3 + Pinia + Vue Router 的公开页面。
+- `admin/`：仅内网提供的静态管理页面。
+- `packages/`：配置、地区语言、Markdown 等共享包。
+- `ops/`：构建、部署、回滚、隧道和备份脚本；当前主要面向 macOS 的 launchd 部署。
+- `backend/migrations/`：数据库结构。
+
+## 环境
+
+- Node.js 22 或更高版本（`.nvmrc` 为 22）
+- PostgreSQL
+- IMAP 邮箱或 AgentMail 等收信配置
+- 投稿的自动审核需要 OpenClaw Editor Agent 和对应模型服务；未配置审核流程时，待审内容不会自动公开
+
+## 本地开发
+
+```bash
+npm ci
+npm test
+npm run build:web
+```
+
+测试使用临时目录和模拟数据，不需要生产邮箱、数据库或真实凭据。完整发布包的构建由 `ops/scripts/build.sh` 负责。
+
+## 配置与部署
+
+真实站点配置放在 `sites/<站点>/`，不进入 Git 仓库，因为其中可能包含 SMTP/IMAP 密码、AgentMail 令牌、管理令牌、数据库地址和隧道私钥。配置键、默认值和校验规则以 `packages/knot-config/src/schema.mjs` 为准。
+
+部署脚本默认读取 `sites/<站点>/site.env`。也可以设置 `KNOT_SITE_FILE=/path/to/site.env`，使用仓库外的站点配置。构建、升级、备份、回滚和部署都在 `ops/scripts/` 中；部署根目录下的 `sites/`、`var/`、`releases/` 不会被发布包整体替换。
+
+真实数据（上传内容、公开快照、备份和日志）不进入 Git，应放在部署根目录的 `var/` 下。
+
+## 数据库与版本
+
+当前版本为 `2.0.0`，数据库结构版本为 `2`。v2 不读取 v1 结构。
+
+全新数据库：
+
+```bash
+DATABASE_URL=... node backend/scripts/migrate.js
+```
+
+从 v1 迁移前先备份数据库和上传目录。迁移是一次性的，完成后旧版本不能继续使用同一数据库；详见 `backend/scripts/migrate-v1-to-v2.js`。版本号、标签和发布节奏由维护者决定。
+
+## 参与和许可
+
+- 贡献指南见 `CONTRIBUTING.md`
+- 漏洞报告见 `SECURITY.md`，请不要在公开 issue 中披露安全细节
+- 使用 Apache-2.0 许可，见 `LICENSE`；版权、商标与归属说明见 `NOTICE`

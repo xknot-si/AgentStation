@@ -1,0 +1,474 @@
+// 邮件投稿：站点配置的收件箱是唯一的内容入口。
+//
+// Backend 定时读未读邮件，把正文和附件转成一条隐藏的待审 intel，交给 Editor Agent
+// 判断它是不是一篇可以公开发表、质量达标的投稿。发件人姓名与地址直接记在记录上，
+// 不创建账号。通过后公开并回信；非投稿与低质量邮件只留在审核记录里，从不公开。
+//
+// 因此这条路径不另造一套发布逻辑，也不在邮件入口用主题、关键词之类的硬规则预判稿件。
+//
+// 去重靠邮件的 Message-ID（没有时用 uid/发件人/日期/主题/大小的摘要），记在
+// email_submissions。处理成功或失败都会记下来并标已读，错误不会让同一封信无限重试。
+// 图片与可下载附件走 HTTP 上传同一套 storeUploadedFile：类型、尺寸、配额都不另写一份。
+
+import { createHash } from "node:crypto";
+import { rm, writeFile } from "node:fs/promises";
+import { keyEntry, truthy } from "@knot/config";
+import { createEmailIntel } from "./intel.js";
+import { createMailClient, imapReady } from "./mailClient.js";
+import { MAX_FILES, MAX_IMAGES, isArchiveUpload, isAttachmentUpload, isBmpImageUpload, uploadName } from "./information.js";
+import { ensureLayout, tmpPath } from "./storage.js";
+import { imageUploadLimit, storeUploadedFile } from "./uploadStore.js";
+import { attachmentOpens } from "./readable.js";
+import { newStorageName } from "./uploads.js";
+import { intelAgentId } from "./agents/openclaw.js";
+import { agentMailSettings, createAgentMailApiClient } from "./agentMail.js";
+import { syncSubmissionReplyDelivery } from "./submissionReplies.js";
+
+// 一次轮询最多读几封。没处理完的仍是未读，下一次接着拿；不要一口气把邮箱拉空。
+export const EMAIL_SUBMISSION_LIMIT = 20;
+const REPLY_DELIVERY_SYNC_MS = 5 * 60 * 1000;
+const EMAIL_BODY_MAX = 200_000;
+const IMAGE_EXT = /\.(jpe?g|png|webp|gif|avif|bmp)$/i;
+const MIME_EXT = {
+  "application/pdf": ".pdf",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+  "text/markdown": ".md",
+};
+
+function headerText(value, max) {
+  const text = String(value || "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+  return text.length > max ? text.slice(0, max) : text;
+}
+
+function encodedBody(value) {
+  const text = String(value || "").replace(/\r\n?/g, "\n").trim();
+  return text.length > EMAIL_BODY_MAX ? text.slice(0, EMAIL_BODY_MAX) : text;
+}
+
+/**
+ * 邮件正文不会直接当 HTML 展示：先折成可读的纯文本。脚本、样式、head 整段丢弃；
+ * 换行标签换行，其余标签当空格。实体只解最常见的几个，别的原样留着让 Editor Agent 看。
+ */
+export function htmlToText(html) {
+  const text = String(html || "")
+    .replace(/<(script|style|head)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/?(p|div|li|tr|h[1-6]|blockquote)\b[^>]*>/gi, "\n")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">");
+  return encodedBody(
+    text
+      .split("\n")
+      .map((line) => line.replace(/[ \t]+/g, " ").trim())
+      .join("\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim()
+  );
+}
+
+/** 用邮件的 Message-ID 认一封信；没有 Message-ID 的，用摘要当键。 */
+export function emailMessageKey(message, mailbox = "INBOX") {
+  const id = String(message?.messageId || "").trim();
+  if (id) return id.slice(0, 512);
+  const source = [mailbox, message?.uid ?? "", message?.from?.[0]?.address || "", message?.date || "", message?.subject || "", message?.size || ""];
+  return `fallback-${createHash("sha256").update(source.join("\u0000")).digest("hex")}`;
+}
+
+/** 邮件正文 -> 待审的 intel 正文：主题作为一级标题，下面是邮件文字（没有文字才退到 HTML）。 */
+export function emailSubmissionBody(message) {
+  const text = typeof message?.text === "string" ? encodedBody(message.text) : "";
+  const body = text || htmlToText(message?.html);
+  const subject = String(message?.subject || "").replace(/\s+/g, " ").trim();
+  return [subject ? `# ${subject}` : "", body].filter(Boolean).join("\n\n").trim();
+}
+
+// intel.detail.emailSubmission 的形状。发件人名称/地址与主题是 Editor Agent 判断
+// 「这封信是谁写的、在说什么」的上下文，也是通过后建立发件人账号的依据。
+export function emailSubmissionMeta(message, messageKey = "") {
+  const first = Array.isArray(message?.from) ? message.from[0] : null;
+  return {
+    from: {
+      name: headerText(first?.name, 120),
+      address: headerText(first?.address, 320),
+    },
+    subject: headerText(message?.subject, 500),
+    messageKey: headerText(messageKey, 512),
+  };
+}
+
+function attachmentName(attachment, index) {
+  const named = uploadName(attachment?.filename || "");
+  if (named) return named;
+  const ext = MIME_EXT[String(attachment?.contentType || "").toLowerCase().split(";")[0].trim()] || "";
+  return `attachment-${index + 1}${ext}`;
+}
+
+function isImageAttachment(name, mime) {
+  return String(mime || "").toLowerCase().startsWith("image/") || IMAGE_EXT.test(name) || isBmpImageUpload({ originalname: name, mimetype: mime });
+}
+
+/**
+ * 把邮件附件分成图片与可下载附件，上限沿用帖子的 MAX_IMAGES / MAX_FILES。
+ * 不是帖子接收的图片格式、也不是支持的文档类型（或超上限）的附件记在 ignored 里。
+ */
+export function emailAttachmentPlan(message) {
+  const images = [];
+  const files = [];
+  let ignored = 0;
+  const attachments = Array.isArray(message?.attachments) ? message.attachments : [];
+  for (let index = 0; index < attachments.length; index += 1) {
+    const attachment = attachments[index];
+    const name = attachmentName(attachment, index);
+    const mime = String(attachment?.contentType || "").split(";")[0].trim().toLowerCase();
+    if (!attachment?.contentBase64) {
+      ignored += 1;
+      continue;
+    }
+    if (isImageAttachment(name, mime)) {
+      if (images.length >= MAX_IMAGES) ignored += 1;
+      else images.push({ kind: "image", name, mime, contentBase64: attachment.contentBase64 });
+      continue;
+    }
+    if (isAttachmentUpload({ originalname: name })) {
+      if (files.length >= MAX_FILES) ignored += 1;
+      else files.push({ kind: "file", name, mime, contentBase64: attachment.contentBase64 });
+      continue;
+    }
+    ignored += 1;
+  }
+  return { images, files, ignored };
+}
+
+function attachmentUploadLimit() {
+  const raw = Number(process.env.KNOT_UPLOAD_ATTACHMENT_MAX_BYTES);
+  if (Number.isFinite(raw) && raw > 0) return Math.floor(raw);
+  const entry = keyEntry("KNOT_UPLOAD_ATTACHMENT_MAX_BYTES");
+  return Number(entry?.default) || 50 * 1024 * 1024;
+}
+
+function codeOf(error) {
+  return String(error?.code || error?.message || "email_failed").replace(/\s+/g, " ").slice(0, 120);
+}
+
+export function agentMailSubmissionSettings(env = process.env) {
+  return agentMailSettings(env);
+}
+
+function agentMailFrom(value) {
+  if (!value) return [];
+  if (Array.isArray(value)) return value.flatMap(agentMailFrom);
+  if (typeof value === "string") return value.trim() ? [{ name: "", address: value.trim() }] : [];
+  if (typeof value === "object") {
+    const address = String(value.email || value.address || "").trim();
+    return address ? [{ name: String(value.name || ""), address }] : [];
+  }
+  return [];
+}
+
+function agentMailAttachments(value) {
+  return (Array.isArray(value) ? value : []).map((attachment) => ({
+    filename: String(attachment?.filename || ""),
+    contentType: String(attachment?.content_type || attachment?.contentType || ""),
+    size: Number(attachment?.size) || 0,
+    contentBase64: String(attachment?.content_base64 || attachment?.contentBase64 || ""),
+  }));
+}
+
+/** AgentMail 的 pull 条目 → emailSubmission 内部与 IMAP 来信同形的一封邮件。 */
+export function agentMailSubmissionMessage(item) {
+  const id = String(item?.id || "");
+  return {
+    uid: id,
+    messageId: String(item?.message_id_header || item?.messageId || "").trim() || id,
+    from: agentMailFrom(item?.from),
+    subject: String(item?.subject || ""),
+    text: typeof item?.text === "string" ? item.text : "",
+    html: typeof item?.html === "string" ? item.html : "",
+    date: String(item?.received_at || ""),
+    size: Number(item?.size) || 0,
+    attachments: agentMailAttachments(item?.attachments),
+  };
+}
+
+/**
+ * AgentMail v1 收信后会把 Maildir 里的副本移到 pending_messages，只能用 Agent API 的
+ * pull 取信、ack 收尾。实现和 IMAP 客户端相同的 list/read/markSeen 表面，投稿轮询
+ * 的余下路径就不必区分来源。pull 的元素本身已带全文，read 只返回本次拉到的缓存。
+ */
+export function createAgentMailSubmissionClient({
+  token,
+  baseUrl = "https://agentmail.xknot.si",
+  fetchImpl = fetch,
+  leaseSeconds = 3600,
+} = {}) {
+  const root = String(baseUrl || "").replace(/\/+$/, "");
+  const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+  const pulled = new Map();
+
+  async function request(path, init = {}) {
+    const response = await fetchImpl(`${root}${path}`, {
+      ...init,
+      headers: { ...headers, ...(init.headers || {}) },
+      signal: init.signal || AbortSignal.timeout(120_000),
+    });
+    let body = null;
+    try {
+      body = await response.json();
+    } catch {
+      // 非 JSON 的网关错误按 HTTP 状态报，不让 JSON 解析盖住真正的问题。
+    }
+    if (!response.ok) {
+      const code = body?.error?.code || `http_${response.status}`;
+      const error = new Error(`AgentMail 投稿接口错误（${code}）`);
+      error.code = code;
+      throw error;
+    }
+    return body;
+  }
+
+  return {
+    imapReady: true,
+    async listMessages({ limit = EMAIL_SUBMISSION_LIMIT } = {}) {
+      const data = await request("/v1/agent/messages/pull", {
+        method: "POST",
+        body: JSON.stringify({ limit, lease_seconds: leaseSeconds }),
+      });
+      const items = Array.isArray(data?.items) ? data.items : [];
+      pulled.clear();
+      for (const item of items) pulled.set(String(item.id), agentMailSubmissionMessage(item));
+      return [...pulled.values()].map((message) => ({
+        uid: message.uid,
+        messageId: message.messageId,
+        from: message.from,
+        date: message.date,
+        subject: message.subject,
+        size: message.size,
+      }));
+    },
+    async readMessage(uid) {
+      return pulled.get(String(uid)) || null;
+    },
+    async markSeen(uid) {
+      const id = String(uid || "");
+      if (!id) return;
+      await request(`/v1/agent/messages/${encodeURIComponent(id)}/ack`, { method: "POST" });
+      pulled.delete(id);
+    },
+  };
+}
+
+/**
+ * 附件落成 uploads，和 HTTP 上传走同一个 storeUploadedFile（类型判断、BMP 转码、配额、
+ * 卡片图都在那里面）。bad_mime、打不开的文档等单张附件的问题跳过它，不让整封信丢掉；
+ * 内容还是由 createIntel 收下、Editor Agent 评审。
+ */
+export async function storeEmailAttachments(pool, { uploadDir, message, storeFile = storeUploadedFile } = {}) {
+  const plan = emailAttachmentPlan(message);
+  const imageIds = [];
+  const fileIds = [];
+  const skipped = [];
+  ensureLayout(uploadDir);
+  for (const item of [...plan.images, ...plan.files]) {
+    const bytes = Buffer.from(String(item.contentBase64 || ""), "base64");
+    if (!bytes.length) {
+      skipped.push({ name: item.name, code: "empty_attachment" });
+      continue;
+    }
+    const limit = item.kind === "image" ? imageUploadLimit() : attachmentUploadLimit();
+    if (limit > 0 && bytes.length > limit) {
+      skipped.push({ name: item.name, code: "file_too_large" });
+      continue;
+    }
+    if (item.kind === "file" && !isArchiveUpload({ originalname: item.name }) && !attachmentOpens(item.name, bytes)) {
+      skipped.push({ name: item.name, code: "unreadable_file" });
+      continue;
+    }
+    const tempName = newStorageName(item.name);
+    const tempFile = tmpPath(uploadDir, tempName);
+    await writeFile(tempFile, bytes);
+    try {
+      const stored = await storeFile({
+        uploadDir,
+        pool,
+        kind: item.kind,
+        name: item.name,
+        file: { path: tempFile, filename: tempName, originalname: item.name, mimetype: item.mime, size: bytes.length },
+      });
+      if (item.kind === "image") imageIds.push(stored.id);
+      else fileIds.push(stored.id);
+    } catch (error) {
+      skipped.push({ name: item.name, code: codeOf(error) });
+    } finally {
+      await rm(tempFile, { force: true }).catch(() => {});
+    }
+  }
+  return { imageIds, fileIds, skipped, ignored: plan.ignored };
+}
+
+/**
+ * 跑一轮：读未读邮件，对每封尚未记过的信建一条 intel。
+ * 返回计数供日志与测试看；任何一封出错都只记 failed，不影响其他邮件。
+ * 这里只负责交进待审队列；是否公开由 Editor Agent 的终审结果决定。
+ */
+export async function runEmailSubmissionCycle(
+  pool,
+  { mail, uploadDir, mailbox = "INBOX", limit = EMAIL_SUBMISSION_LIMIT, now = () => new Date(), log = () => {}, post = createEmailIntel, storeFile = storeUploadedFile } = {}
+) {
+  if (!mail || mail.imapReady === false) return { scanned: 0, posted: 0, recorded: 0, skipped: 0, failed: 0 };
+  const summaries = await mail.listMessages({ mailbox, limit, unreadOnly: true });
+  const result = { scanned: summaries.length, posted: 0, recorded: 0, skipped: 0, failed: 0 };
+  const markSeen = async (uid) => {
+    try {
+      await mail.markSeen(uid, { mailbox, seen: true });
+    } catch (error) {
+      log(`邮件投稿：标记已读失败（${codeOf(error)}）`);
+    }
+  };
+
+  for (const summary of summaries) {
+    const key = emailMessageKey(summary, mailbox);
+    const found = await pool.query(`SELECT id, status FROM email_submissions WHERE message_key = $1`, [key]);
+    if (found.rows[0] && found.rows[0].status !== "received") {
+      // posted / failed 都是处理过的事实；之前失败的不自动重试，免得一封坏信占住每一轮。
+      await markSeen(summary.uid);
+      result.skipped += 1;
+      continue;
+    }
+    let message;
+    try {
+      message = await mail.readMessage(summary.uid, { mailbox, attachmentContent: true });
+    } catch (error) {
+      result.failed += 1;
+      log(`邮件投稿：读取邮件失败（${codeOf(error)}）`);
+      await markSeen(summary.uid);
+      continue;
+    }
+    if (!message) {
+      result.skipped += 1;
+      await markSeen(summary.uid);
+      continue;
+    }
+    const claimed = await pool.query(
+      `INSERT INTO email_submissions (message_key, mailbox, from_address, subject, status)
+       VALUES ($1, $2, $3, $4, 'received')
+       ON CONFLICT (message_key) DO UPDATE
+         SET attempts = email_submissions.attempts + 1, updated_at = now()
+         WHERE email_submissions.status = 'received'
+       RETURNING id`,
+      [key, mailbox, String(message.from?.[0]?.address || ""), String(message.subject || "").slice(0, 500)]
+    );
+    if (!claimed.rows[0]) {
+      await markSeen(summary.uid);
+      result.skipped += 1;
+      continue;
+    }
+    const id = claimed.rows[0].id;
+    try {
+      const attachments = await storeEmailAttachments(pool, { uploadDir, message, storeFile });
+      if (attachments.skipped.length || attachments.ignored) {
+        log(`邮件投稿：${attachments.skipped.length} 个附件被跳过，${attachments.ignored} 个附件不在可接收的类型或数量里`);
+      }
+      const intel = await post(pool, {
+        message,
+        body: emailSubmissionBody(message),
+        imageIds: attachments.imageIds,
+        fileIds: attachments.fileIds,
+        submission: emailSubmissionMeta(message, key),
+      });
+      await pool.query(
+        `UPDATE email_submissions SET status = 'posted', intel_id = $2, last_error = NULL, updated_at = now() WHERE id = $1`,
+        [id, intel?.id || null]
+      );
+      await markSeen(summary.uid);
+      result.recorded += 1;
+      result.posted += 1;
+    } catch (error) {
+      await pool.query(
+        `UPDATE email_submissions SET status = 'failed', last_error = $2, updated_at = now() WHERE id = $1`,
+        [id, codeOf(error)]
+      );
+      await markSeen(summary.uid);
+      result.failed += 1;
+      log(`邮件投稿：一封邮件没有成为帖子（${codeOf(error)}）`);
+    }
+  }
+  return result;
+}
+
+export function startEmailSubmissionPoller({
+  pool,
+  uploadDir,
+  mailbox = "INBOX",
+  intervalSeconds = 60,
+  enabled = true,
+  mail = null,
+  log = (line) => console.log(line),
+  errorLog = (line) => console.error(line),
+  startupDelayMs = 0,
+} = {}) {
+  if (!enabled) return null;
+  if (!intelAgentId()) {
+    errorLog("邮件投稿未开启：OPENCLAW_INTEL_AGENT 为空，Editor Agent 不在");
+    return null;
+  }
+  const agentMail = agentMailSubmissionSettings(process.env);
+  if (!mail && !agentMail && !imapReady(process.env)) {
+    errorLog("邮件投稿未开启：没有配置 AgentMail 投稿令牌或 IMAP_HOST");
+    return null;
+  }
+  const client = mail || (agentMail ? createAgentMailSubmissionClient(agentMail) : createMailClient());
+  const replyClient = agentMail ? createAgentMailApiClient(agentMail) : null;
+  const intervalMs = Math.max(1000, Number(intervalSeconds) * 1000 || 60_000);
+  let running = false;
+  let stopped = false;
+  let lastReplySyncAt = 0;
+  const tick = async () => {
+    if (running || stopped) return;
+    running = true;
+    try {
+      const counts = await runEmailSubmissionCycle(pool, { mail: client, uploadDir, mailbox, log });
+      if (counts.posted || counts.failed) {
+        log(`邮件投稿：收到 ${counts.scanned} 封，交审 ${counts.posted} 封，失败 ${counts.failed} 封`);
+      }
+    } catch (error) {
+      errorLog(`邮件投稿轮询出错（${codeOf(error)}）`);
+    } finally {
+      if (replyClient && Date.now() - lastReplySyncAt >= REPLY_DELIVERY_SYNC_MS) {
+        lastReplySyncAt = Date.now();
+        try {
+          const result = await syncSubmissionReplyDelivery(pool, { client: replyClient });
+          if (result.updated) log(`邮件投稿：回信投递状态更新 ${result.updated} 条`);
+        } catch (error) {
+          errorLog(`邮件投稿回信投递状态同步出错（${codeOf(error)}）`);
+        }
+      }
+      running = false;
+    }
+  };
+  const first = setTimeout(tick, startupDelayMs);
+  first.unref?.();
+  const timer = setInterval(tick, intervalMs);
+  timer.unref?.();
+  return {
+    stop() {
+      stopped = true;
+      clearTimeout(first);
+      clearInterval(timer);
+    },
+    tick,
+  };
+}
+
+/** 环境上的总开关：显式打开、有一个可用的取信来源、Editor Agent 也在，三样才轮询。 */
+export function emailSubmissionReady(env = process.env) {
+  return (
+    truthy(env.KNOT_EDITOR_EMAIL_ENABLED) &&
+    (Boolean(agentMailSubmissionSettings(env)) || imapReady(env)) &&
+    Boolean(intelAgentId())
+  );
+}

@@ -1,0 +1,43 @@
+.DS_Store
+
+# Local dependencies and build output
+node_modules/
+dist/
+build/
+coverage/
+__pycache__/
+*.pyc
+.venv/
+venv/
+.idea/
+.vscode/
+
+# Logs, local previews, editor scratch and backup copies
+*.log
+.tmp-review/
+*.sync-conflict-*
+*.bak
+*.bak-*
+
+# Private site configuration. Real site directories must never be committed.
+sites/
+*.local.env
+.env
+.env.*
+!.env.example
+
+# Per-site runtime state, releases and build artifacts live outside the source.
+var/
+data/uploads/
+artifacts/
+releases/
+current
+deployed.json
+
+# Keys and certificates
+xknot.env
+tunnel.env
+tunnel_ed25519
+tunnel_ed25519.pub
+*.pem
+*.key

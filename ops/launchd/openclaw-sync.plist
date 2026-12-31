@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>__KNOT_LABEL__</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <!-- launchd 默认的 PATH 只有 /usr/bin:/bin，找不到 Homebrew 的 node 与 openclaw。 -->
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    <key>KNOT_SITE</key>
+    <string>__KNOT_SITE__</string>
+    <key>KNOT_DEPLOY_ROOT</key>
+    <string>__KNOT_HOME__</string>
+  </dict>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__KNOT_CURRENT__/ops/scripts/ensure-openclaw.sh</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>__KNOT_HOME__</string>
+  <key>RunAtLoad</key>
+  <false/>
+  <!-- 每天 04:10 对着当前发布重放一次。它不重启 Backend（没有 OPENCLAW_ENABLE_PROCESS），
+       也不重启 Gateway（配置没变就跳过）：这一轮只是把「代码换了、机器没跟上」补回来。
+       时间刻意写死，与 gc 的 04:45 一样是运维缺省值，不做成配置键。 -->
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>4</integer>
+    <key>Minute</key>
+    <integer>10</integer>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>__KNOT_HOME__/var/log/knot-openclaw-sync.log</string>
+  <key>StandardErrorPath</key>
+  <string>__KNOT_HOME__/var/log/knot-openclaw-sync.err.log</string>
+</dict>
+</plist>

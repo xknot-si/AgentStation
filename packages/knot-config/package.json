@@ -1,0 +1,17 @@
+{
+  "name": "@knot/config",
+  "version": "0.4.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "type": "module",
+  "main": "src/schema.mjs",
+  "exports": {
+    ".": "./src/schema.mjs"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}

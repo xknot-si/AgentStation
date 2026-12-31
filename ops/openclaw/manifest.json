@@ -1,0 +1,15 @@
+{
+  "gateway": {
+    "bind": "loopback",
+    "port": 18789
+  },
+  "commonSkills": [],
+  "agents": [
+    {
+      "id": "knot-intel",
+      "employee": "Intel",
+      "skills": ["knot-intel"],
+      "allowAgents": []
+    }
+  ]
+}

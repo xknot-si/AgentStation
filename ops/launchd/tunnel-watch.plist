@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>__KNOT_LABEL__</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <!-- launchd 默认的 PATH 只有 /usr/bin:/bin。curl 在 /usr/bin 里，
+         这里仍与 run-knot-platform.sh 保持同一份 PATH，避免以后换成
+         需要 Homebrew 的命令时踩同一个坑。 -->
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    <key>KNOT_SITE</key>
+    <string>__KNOT_SITE__</string>
+    <key>KNOT_DEPLOY_ROOT</key>
+    <string>__KNOT_HOME__</string>
+  </dict>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__KNOT_CURRENT__/ops/scripts/watch-tunnel.sh</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>__KNOT_HOME__</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <!-- 一分钟一次。刻意写死在这里而不是做成配置键：探测节奏与 gc 的 04:45
+       是同一类运维缺省值，接入时按实际情况改这一份 plist。 -->
+  <key>StartInterval</key>
+  <integer>60</integer>
+  <key>StandardOutPath</key>
+  <string>__KNOT_HOME__/var/log/knot-tunnel-watch.log</string>
+  <key>StandardErrorPath</key>
+  <string>__KNOT_HOME__/var/log/knot-tunnel-watch.err.log</string>
+</dict>
+</plist>

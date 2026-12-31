@@ -1,0 +1,32 @@
+{
+  "name": "knot-platform",
+  "version": "2.0.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch src/index.js",
+    "start": "node src/index.js",
+    "test": "node --test",
+    "mail": "node scripts/mail.mjs",
+    "migrate": "node scripts/migrate.js"
+  },
+  "dependencies": {
+    "@knot/config": "0.4.0",
+    "@knot/doc-reader": "0.1.0",
+    "@knot/locale": "0.1.0",
+    "@knot/markdown": "0.1.0",
+    "@knot/photo-layout": "0.1.0",
+    "bmp-ts": "^1.0.9",
+    "express": "^4.21.2",
+    "imapflow": "^2.15.2",
+    "mailparser": "^3.15.15",
+    "nodemailer": "^7.0.13",
+    "pg": "^8.13.1",
+    "qrcode": "^1.5.4",
+    "sharp": "^0.35.5"
+  }
+}

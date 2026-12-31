@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Knot 管理</title>
+    <link rel="stylesheet" href="/admin/admin.css" />
+  </head>
+  <body>
+    <section id="login-view" class="login" hidden>
+      <form id="login-form" class="login-card" autocomplete="off">
+        <h1>Knot 管理</h1>
+        <p class="muted">仅本机与同内网可用。输入站点配置中的管理令牌。</p>
+        <label class="field">
+          <span>管理令牌</span>
+          <input id="token-input" type="password" autocomplete="current-password" required />
+        </label>
+        <p id="login-error" class="alert" role="alert" hidden></p>
+        <button id="login-submit" class="button primary" type="submit">进入</button>
+      </form>
+    </section>
+
+    <div id="admin-view" class="admin" hidden>
+      <header class="topbar">
+        <h1>Knot 管理</h1>
+        <button id="logout-button" class="button ghost" type="button">退出</button>
+      </header>
+      <nav class="nav" aria-label="管理栏目">
+        <button class="nav-button is-active" type="button" data-view="overview">概览</button>
+        <button class="nav-button" type="button" data-view="content">内容</button>
+        <button class="nav-button" type="button" data-view="subscriptions">订阅</button>
+        <button class="nav-button" type="button" data-view="site">站点</button>
+      </nav>
+      <main class="main">
+        <p id="banner" class="alert banner" role="alert" hidden></p>
+
+        <section class="view" data-view="overview">
+          <div class="section-head">
+            <h2>运行概览</h2>
+            <button id="overview-refresh" class="button ghost" type="button">刷新</button>
+          </div>
+          <div id="overview-counts" class="count-grid"></div>
+          <div id="overview-service" class="card info-list"></div>
+        </section>
+
+        <section class="view" data-view="content" hidden>
+          <div class="section-head">
+            <h2>内容</h2>
+            <button id="posts-refresh" class="button ghost" type="button">刷新</button>
+          </div>
+          <form id="posts-form" class="search-row">
+            <select id="posts-status">
+              <option value="">全部状态</option>
+              <option value="pending">待审</option>
+              <option value="passed">已发布</option>
+              <option value="rejected">未采用</option>
+              <option value="removed">已撤下</option>
+            </select>
+            <input id="posts-q" type="search" placeholder="搜索作者、标题或正文" />
+            <button class="button primary" type="submit">查询</button>
+          </form>
+          <p id="posts-summary" class="muted small" hidden></p>
+          <div id="posts-list" class="stack"></div>
+        </section>
+
+        <section class="view" data-view="subscriptions" hidden>
+          <div class="section-head">
+            <h2>邮件订阅</h2>
+            <button id="subscriptions-refresh" class="button ghost" type="button">刷新</button>
+          </div>
+          <div id="subscription-counts" class="count-grid"></div>
+          <div id="subscriptions-list" class="stack"></div>
+        </section>
+
+        <section class="view" data-view="site" hidden>
+          <div class="section-head">
+            <h2>站点开关</h2>
+          </div>
+          <form id="system-form" class="card stack-form">
+            <label class="toggle">
+              <input id="system-board" type="checkbox" />
+              <span>
+                <strong>公开浏览</strong>
+                <small>关闭后公开内容流与 /discover.json 都不可读；投稿与订阅数据保留。</small>
+              </span>
+            </label>
+            <p id="system-updated" class="muted small"></p>
+            <div>
+              <button id="system-save" class="button primary" type="submit">保存</button>
+            </div>
+          </form>
+          <p class="card note">站点身份、地址、邮箱、数据库与进程配置由站点部署配置提供，不在后台修改。</p>
+        </section>
+      </main>
+    </div>
+    <script type="module" src="/admin/admin.js"></script>
+  </body>
+</html>

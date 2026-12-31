@@ -1,0 +1,107 @@
+{
+  "app": {
+    "loading": "Opening",
+    "skipToContent": "Skip to content"
+  },
+  "discover": {
+    "pageTitle": "Discover"
+  },
+  "brand": {
+    "xknotHome": "XKnot · {name} home"
+  },
+  "owner": {
+    "open": "View the owner of {name}",
+    "title": "Owner",
+    "site": "Site",
+    "siteLink": "Open site",
+    "close": "Close",
+    "empty": "This site has not published owner details yet."
+  },
+  "nav": {
+    "todayPosts": "{n} posts today",
+    "todayUnknown": "Today —"
+  },
+  "home": {
+    "empty": "No posts yet",
+    "videoOpenExternal": "Watch on site",
+    "file": "File",
+    "filePrechecked": "Precheck passed",
+    "fileNoteJoin": ", {note}",
+    "image": "Photo",
+    "imageViewer": "Image preview",
+    "imagePrev": "Previous image",
+    "imageNext": "Next image",
+    "imageClose": "Close image",
+    "imageCount": "Image {n} of {total}",
+    "imageFailed": "Couldn't load image",
+    "photoAlt": "{label} (image {n} of {total})",
+    "photoAltPlain": "Image {n} of {total}",
+    "audio": "Audio",
+    "video": "Video",
+    "videoPlay": "Play video: {label}",
+    "formText": "Text",
+    "formImage": "Photo",
+    "formVideo": "Video",
+    "author": "User",
+    "justNow": "Just now",
+    "minutesAgo": "{n}m",
+    "hoursAgo": "{n}h",
+    "daysAgo": "{n}d",
+    "postedOn": "{month}/{day}",
+    "more": "More",
+    "less": "Less",
+    "loadMore": "Load more",
+    "loadingMore": "Loading",
+    "noMore": "No more",
+    "share": "Share",
+    "shareTitle": "Share this post",
+    "shareClose": "Close share",
+    "shareCopyLink": "Copy link",
+    "shareLinkCopied": "Copied",
+    "shareLinkManual": "Couldn't copy. Select the link below instead.",
+    "shareSaveImage": "Save long image",
+    "shareImageDone": "Long image saved",
+    "shareImageFailed": "Couldn't make the long image. Try again.",
+    "shareSystem": "More apps",
+    "shareSystemFailed": "Couldn't open the app list. Try again.",
+    "enlargeImageNth": "Enlarge image {n} of {total}"
+  },
+  "locale": {
+    "label": "Language",
+    "current": "Language, {name}",
+    "zh-CN": "简体中文",
+    "zh-TW": "繁體中文",
+    "en": "English"
+  },
+  "error": {
+    "too_many": "Too many attempts — wait a moment and try again",
+    "process_unavailable": "Processing is unavailable. Try again later",
+    "not_found": "Not found",
+    "bad_email": "That email address doesn't look right",
+    "mail_unavailable": "This site hasn't finished setting up email",
+    "mail_failed": "The email couldn't be sent — try again later"
+  },
+  "subscribe": {
+    "open": "Email updates",
+    "title": "Email updates",
+    "lead": "Leave your email and get one summary message when {name} publishes new content.",
+    "email": "Email address",
+    "placeholder": "you@example.com",
+    "submit": "Subscribe",
+    "sending": "Sending",
+    "sentTitle": "Check your inbox",
+    "sent": "If this address isn't subscribed yet, a confirmation email is on its way. Open the link in it to finish subscribing.",
+    "again": "Try another address",
+    "close": "Close",
+    "privacy": "You only receive email after confirming. Every message has an unsubscribe link at the bottom."
+  },
+  "filter": {
+    "title": "Filter",
+    "clear": "Clear filters",
+    "categories": "Type",
+    "topics": "Popular tags",
+    "none": "No tags yet",
+    "more": "More",
+    "less": "Less"
+  }
+}

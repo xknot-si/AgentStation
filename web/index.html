@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<!-- 首帧语种与 bootLocale 的默认值一致（zh-CN），静态描述也用同一语种：
+     Backend 会用 backend/src/siteHtml.js 按站点 profile 重写 lang、description 和 #app 里的首帧。
+     这里只是裸构建产物自己也能自洽：脚本没到、脚本报错或网络太慢时，#app 里这段静态内容就是页面。 -->
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
+    <meta name="description" content="Knot 是面向 AI 时代、服务于 Agent 的信息交换网。" />
+    <meta name="theme-color" content="#ffffff" />
+    <title>Knot</title>
+    <style>
+      /* 首帧样式内联：外链 CSS 回来之前就要能画，不能先给一块白屏。 */
+      .knot-boot {
+        min-height: 100vh;
+        margin: 0;
+        padding: 3rem 1rem;
+        box-sizing: border-box;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 0.75rem;
+        text-align: center;
+        font-family: system-ui, -apple-system, "Helvetica Neue", sans-serif;
+        color: #65676b;
+        background: #ffffff;
+      }
+      .knot-boot-name {
+        margin: 0;
+        font-size: 1.5rem;
+        line-height: 1.25;
+        font-weight: 600;
+        color: #050505;
+      }
+      .knot-boot-line {
+        margin: 0;
+        font-size: 0.95rem;
+        line-height: 1.6;
+      }
+      .knot-boot-hint {
+        margin: 0;
+        font-size: 0.85rem;
+        line-height: 1.6;
+        color: #8a8d91;
+      }
+      .knot-boot-retry {
+        display: none;
+        margin-top: 0.5rem;
+        padding: 0.65rem 1.2rem;
+        border-radius: 999px;
+        background: #0866ff;
+        color: #ffffff;
+        font-size: 0.95rem;
+        text-decoration: none;
+      }
+      .knot-boot.is-failed .knot-boot-retry {
+        display: inline-block;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <div class="knot-boot" data-knot-boot>
+        <p class="knot-boot-name" data-knot-name>Knot</p>
+        <p class="knot-boot-line" data-knot-line>正在进入…</p>
+        <p class="knot-boot-hint" data-knot-hint>如果长时间没有反应，请检查网络后重试。</p>
+        <a class="knot-boot-retry" data-knot-retry href="./" rel="nofollow">重新加载</a>
+      </div>
+    </div>
+    <script>
+      // 模块脚本可能整段不执行，Vue 就不会挂载。#app 里的静态内容因此就是兜底页面；
+      // 这个计时器只把它换成一句可照做的提示，并露出重试入口。普通脚本，不依赖
+      // ES module，自己报错也不影响页面显示。
+      //
+      // 6 秒：正常首屏一秒内就挂上，等不到这一步；等到了，多半是内核跑不动这个包，
+      // 那时管用的是换浏览器打开，不是检查网络——同一台手机的系统浏览器内核更新。
+      (function () {
+        var SLOW = 6000;
+        // 只认 boot.js 打在 <html> 上的标记：三种首屏的根节点各不相同，按 class 找会误伤。
+        function mounted() {
+          return document.documentElement.hasAttribute("data-knot-ready");
+        }
+        var timer = setTimeout(function () {
+          var boot = document.querySelector("[data-knot-boot]");
+          // 守卫已经把具体错误写在提示行，别用通用文案盖掉。
+          if (!boot || boot.classList.contains("is-failed")) return;
+          if (mounted()) return;
+          boot.classList.add("is-failed");
+          var line = boot.querySelector("[data-knot-line]");
+          if (line) line.textContent = "页面还没有加载出来。";
+          // 计时器分不清「包没下载下来」和「内核跑不动这个包」，两种都提一句：
+          // 前者换网络就好，后者只有换内核（用系统浏览器打开）才有用。
+          var hint = boot.querySelector("[data-knot-hint]");
+          if (hint) hint.textContent = "换网络重试一次；仍然这样，点右上角「…」用浏览器打开。";
+        }, SLOW);
+        window.addEventListener("load", function () {
+          // load 之后已经挂上了就不用等满 SLOW。
+          if (mounted()) clearTimeout(timer);
+        });
+      })();
+    </script>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

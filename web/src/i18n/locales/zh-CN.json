@@ -1,0 +1,107 @@
+{
+  "app": {
+    "loading": "正在进入",
+    "skipToContent": "跳到主要内容"
+  },
+  "discover": {
+    "pageTitle": "发现"
+  },
+  "brand": {
+    "xknotHome": "XKnot · {name} 首页"
+  },
+  "owner": {
+    "open": "查看 {name} 的主理人信息",
+    "title": "主理人",
+    "site": "站点",
+    "siteLink": "打开站点",
+    "close": "关闭",
+    "empty": "本站还没有填写主理人信息。"
+  },
+  "nav": {
+    "todayPosts": "今日 {n} 条",
+    "todayUnknown": "今日 — 条"
+  },
+  "home": {
+    "empty": "还没有信息",
+    "videoOpenExternal": "跳转观看",
+    "file": "文件",
+    "filePrechecked": "预审通过",
+    "fileNoteJoin": "，{note}",
+    "image": "图片",
+    "imageViewer": "查看大图",
+    "imagePrev": "上一张图片",
+    "imageNext": "下一张图片",
+    "imageClose": "关闭大图",
+    "imageCount": "第 {n} 张，共 {total} 张",
+    "imageFailed": "图片加载失败",
+    "photoAlt": "{label}（第 {n} 张，共 {total} 张）",
+    "photoAltPlain": "第 {n} 张，共 {total} 张",
+    "audio": "音频",
+    "video": "视频",
+    "videoPlay": "播放视频：{label}",
+    "formText": "文字",
+    "formImage": "图文",
+    "formVideo": "视频",
+    "author": "用户",
+    "justNow": "刚刚",
+    "minutesAgo": "{n}分钟",
+    "hoursAgo": "{n}小时",
+    "daysAgo": "{n}天",
+    "postedOn": "{month}月{day}日",
+    "more": "更多",
+    "less": "收起",
+    "loadMore": "加载更多",
+    "loadingMore": "正在加载",
+    "noMore": "没有更多了",
+    "share": "分享",
+    "shareTitle": "分享这条信息",
+    "shareClose": "关闭分享",
+    "shareCopyLink": "复制链接",
+    "shareLinkCopied": "已复制",
+    "shareLinkManual": "复制失败，请长按或选中下面的链接",
+    "shareSaveImage": "保存长图",
+    "shareImageDone": "长图已保存",
+    "shareImageFailed": "长图没做成，请重试",
+    "shareSystem": "其他应用",
+    "shareSystemFailed": "打开应用列表失败，请重试",
+    "enlargeImageNth": "放大第 {n} 张图片，共 {total} 张"
+  },
+  "locale": {
+    "label": "语言区域",
+    "current": "语言区域，{name}",
+    "zh-CN": "简体中文",
+    "zh-TW": "繁體中文",
+    "en": "English"
+  },
+  "error": {
+    "too_many": "操作太频繁，稍等片刻再试",
+    "process_unavailable": "信息处理暂时不可用，请稍后再提交",
+    "not_found": "没有找到",
+    "bad_email": "邮箱地址不正确",
+    "mail_unavailable": "站点的邮件发送还没有配置好",
+    "mail_failed": "邮件没有发出去，请稍后再试"
+  },
+  "subscribe": {
+    "open": "邮件订阅",
+    "title": "邮件订阅",
+    "lead": "留下邮箱，{name} 有新内容时收到一封摘要邮件。",
+    "email": "邮箱地址",
+    "placeholder": "you@example.com",
+    "submit": "订阅",
+    "sending": "正在发送",
+    "sentTitle": "请查收邮件",
+    "sent": "如果这个邮箱还没有订阅，确认邮件已经发出。请点开邮件里的链接完成订阅。",
+    "again": "换个邮箱",
+    "close": "关闭",
+    "privacy": "只有确认后才会收到邮件。每封邮件底部都有退订链接。"
+  },
+  "filter": {
+    "title": "筛选",
+    "clear": "清除筛选",
+    "categories": "类型",
+    "topics": "热门标签",
+    "none": "暂无可选标签",
+    "more": "更多",
+    "less": "收起"
+  }
+}

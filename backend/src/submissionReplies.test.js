@@ -1,0 +1,290 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  deliverSubmissionReply,
+  syncSubmissionReplyDelivery,
+  submissionReplyEnabled,
+  submissionReplyMessage,
+  submissionReplyTitle,
+} from "./submissionReplies.js";
+
+const SUBMISSION = {
+  from: { name: "Example Author", address: "author@example.com" },
+  subject: "投稿｜《老黄 AI》",
+  messageKey: "<m1@example.com>",
+};
+
+test("an accepted submission reply says it is published and gives the article link", () => {
+  const message = submissionReplyMessage({
+    kind: "accepted",
+    site: { name: "example", locale: "zh-CN" },
+    senderName: "Example Author",
+    subject: SUBMISSION.subject,
+    title: "老黄 AI",
+    url: "https://example.com/discover?post=abc",
+  });
+  assert.match(message.subject, /已采用并发布/);
+  assert.match(message.text, /你投给 example 的稿件已通过编辑评审/);
+  assert.match(message.text, /文章：老黄 AI/);
+  assert.match(message.text, /https:\/\/example\.com\/discover\?post=abc/);
+});
+
+test("a rejected submission reply returns the Editor Agent's reason", () => {
+  const message = submissionReplyMessage({
+    kind: "rejected",
+    site: { name: "example", locale: "zh-CN" },
+    subject: SUBMISSION.subject,
+    reason: "内容不完整，未达到发表标准。",
+  });
+  assert.match(message.subject, /未采用/);
+  assert.match(message.text, /未被采用/);
+  assert.match(message.text, /原因：内容不完整，未达到发表标准。/);
+});
+
+test("the reply follows the site's English locale", () => {
+  const message = submissionReplyMessage({
+    kind: "accepted",
+    site: { name: "demo", locale: "en" },
+    senderName: "Example Author",
+    subject: "My essay",
+    title: "My essay",
+    url: "https://demo.example/discover?post=abc",
+  });
+  assert.match(message.subject, /Re: My essay \(accepted and published\)/);
+  assert.match(message.text, /has been accepted and published/);
+});
+
+test("a Chinese submission gets a Chinese reply even on an English site", () => {
+  const message = submissionReplyMessage({
+    kind: "rejected",
+    site: { name: "example", locale: "en" },
+    subject: "投稿｜标题",
+    reason: "内容不完整，未达到发表标准。",
+    language: "zh",
+  });
+  assert.match(message.subject, /未采用/);
+  assert.match(message.text, /未被采用/);
+});
+
+test("a non-submission reply explains why and how to submit", () => {
+  const message = submissionReplyMessage({
+    kind: "not_submission",
+    site: { name: "example", locale: "zh-CN", mailbox: "hello@example.com" },
+    subject: "欢迎加入 XKnot 联邦",
+    reason: "这是一封客服欢迎信，不是投稿。",
+  });
+  assert.match(message.subject, /未作为投稿发布/);
+  assert.match(message.text, /没有被作为投稿发布/);
+  assert.match(message.text, /编辑判断：这是一封客服欢迎信，不是投稿。/);
+  assert.match(message.text, /发到 hello@example\.com/);
+  assert.match(message.text, /如果你是想投稿/);
+  assert.match(message.text, /通过编辑评审/);
+});
+
+test("the reply title comes from the Editor Agent's formatted heading", () => {
+  assert.equal(
+    submissionReplyTitle({ subject: "投稿｜《老黄 AI》", formattedBody: "# 老黄 AI\n\n正文" }),
+    "老黄 AI"
+  );
+  assert.equal(submissionReplyTitle({ subject: "投稿｜《老黄 AI》" }), "《老黄 AI》");
+});
+
+test("delivery sends once, records the result and replies to non-submissions too", async () => {
+  const statuses = new Map();
+  const updates = [];
+  const sent = [];
+  const pool = {
+    async query(sql, params) {
+      if (sql.includes("detail->'submissionReply'")) {
+        return { rows: [{ status: statuses.get(params[0]) || null }] };
+      }
+      if (sql.startsWith("UPDATE intel SET detail")) {
+        const detail = JSON.parse(params[1]);
+        statuses.set(params[0], detail.submissionReply.status);
+        updates.push(detail);
+        return { rows: [] };
+      }
+      throw new Error(`unexpected query: ${sql.slice(0, 80)}`);
+    },
+  };
+  const mail = {
+    smtpReady: true,
+    async send(message) {
+      sent.push(message);
+    },
+  };
+  const site = {
+    name: "example",
+    locale: "zh-CN",
+    origin: "https://example.com",
+    mailbox: "hello@example.com",
+  };
+
+  await deliverSubmissionReply(pool, {
+    intelId: "intel-1",
+    submission: SUBMISSION,
+    decision: "accepted",
+    formattedBody: "# 老黄 AI\n\n正文",
+    mail,
+    site,
+  });
+  await deliverSubmissionReply(pool, {
+    intelId: "intel-1",
+    submission: SUBMISSION,
+    decision: "accepted",
+    formattedBody: "# 老黄 AI\n\n正文",
+    mail,
+    site,
+  });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].to, "author@example.com");
+  assert.equal(sent[0].inReplyTo, "<m1@example.com>");
+  assert.equal(sent[0].headers["Auto-Submitted"], "auto-generated");
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].submissionReply.kind, "accepted");
+  assert.equal(updates[0].submissionReply.status, "sent");
+  assert.deepEqual(updates[0].emailSubmission, SUBMISSION);
+
+  await deliverSubmissionReply(pool, {
+    intelId: "intel-2",
+    submission: SUBMISSION,
+    decision: "rejected",
+    reason: "这是一封邀请函，不是投稿。",
+    notify: false,
+    mail,
+    site,
+  });
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].to, "author@example.com");
+  assert.match(sent[1].subject, /未作为投稿发布/);
+  assert.match(sent[1].text, /编辑判断：这是一封邀请函，不是投稿。/);
+  assert.match(sent[1].text, /发到 hello@example\.com/);
+  assert.equal(updates[1].submissionReply.kind, "not_submission");
+});
+
+test("AgentMail delivery records the receipt, idempotency key and in-reply-to", async () => {
+  const statuses = new Map();
+  const updates = [];
+  const sent = [];
+  const pool = {
+    async query(sql, params) {
+      if (sql.includes("detail->'submissionReply'")) {
+        return { rows: [{ status: statuses.get(params[0]) || null }] };
+      }
+      if (sql.startsWith("UPDATE intel SET detail")) {
+        const detail = JSON.parse(params[1]);
+        statuses.set(params[0], detail.submissionReply.status);
+        updates.push(detail);
+        return { rows: [] };
+      }
+      throw new Error(`unexpected query: ${sql.slice(0, 80)}`);
+    },
+  };
+  const agentMail = {
+    async sendMessage(message) {
+      sent.push(message);
+      return { message_id: "msg_reply_1", status: "sent" };
+    },
+  };
+  const site = { name: "example", locale: "zh-CN", origin: "https://example.com", mailbox: "hello@example.com" };
+  await deliverSubmissionReply(pool, {
+    intelId: "intel-api",
+    submission: SUBMISSION,
+    decision: "accepted",
+    formattedBody: "# 老黄 AI\n\n正文",
+    agentMail,
+    site,
+  });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].to, "author@example.com");
+  assert.equal(sent[0].inReplyTo, "<m1@example.com>");
+  assert.equal(sent[0].idempotencyKey, "knot-submission-reply-intel-api-accepted");
+  const reply = updates[0].submissionReply;
+  assert.equal(reply.provider, "agentmail");
+  assert.equal(reply.status, "sent");
+  assert.equal(reply.receiptId, "msg_reply_1");
+  assert.equal(reply.deliveryStatus, "accepted");
+  assert.equal(reply.kind, "accepted");
+});
+
+test("an AgentMail rejection is recorded without a fake success", async () => {
+  const updates = [];
+  const pool = {
+    async query(sql, params) {
+      if (sql.includes("detail->'submissionReply'")) return { rows: [{ status: null }] };
+      if (sql.startsWith("UPDATE intel SET detail")) {
+        updates.push(JSON.parse(params[1]));
+        return { rows: [] };
+      }
+      throw new Error(`unexpected query: ${sql.slice(0, 80)}`);
+    },
+  };
+  const agentMail = {
+    async sendMessage() {
+      const error = new Error("AgentMail 接口错误（recipient_not_allowed）");
+      error.code = "recipient_not_allowed";
+      throw error;
+    },
+  };
+  const result = await deliverSubmissionReply(pool, {
+    intelId: "intel-fail",
+    submission: SUBMISSION,
+    decision: "accepted",
+    agentMail,
+  });
+  assert.equal(result.status, "failed");
+  assert.equal(updates[0].submissionReply.status, "failed");
+  assert.equal(updates[0].submissionReply.error, "recipient_not_allowed");
+});
+
+test("delivery status is refreshed from the AgentMail receipt detail", async () => {
+  const updates = [];
+  const pool = {
+    async query(sql, params) {
+      if (sql.includes("detail->'submissionReply'->>'receiptId'")) {
+        return { rows: [{ id: "intel-d", receipt_id: "msg_reply_1", delivery_status: "accepted" }] };
+      }
+      if (sql.startsWith("UPDATE intel")) {
+        updates.push(params);
+        return { rows: [] };
+      }
+      throw new Error(`unexpected query: ${sql.slice(0, 80)}`);
+    },
+  };
+  const client = {
+    async getReceipt(id) {
+      assert.equal(id, "msg_reply_1");
+      return { recipients: [{ kind: "to", status: "delivered" }] };
+    },
+  };
+  const result = await syncSubmissionReplyDelivery(pool, {
+    client,
+    now: () => new Date("2026-12-30T10:00:00.000Z"),
+  });
+  assert.deepEqual(result, { checked: 1, updated: 1 });
+  assert.deepEqual(updates[0], ["intel-d", "delivered", "2026-12-30T10:00:00.000Z"]);
+});
+
+test("mail replies need the mailbox feature and a working SMTP sender or AgentMail token", () => {
+  const previous = { ...process.env };
+  try {
+    delete process.env.KNOT_EDITOR_EMAIL_ENABLED;
+    delete process.env.SMTP_HOST;
+    delete process.env.MAIL_FROM;
+    delete process.env.KNOT_EDITOR_EMAIL_AGENTMAIL_TOKEN;
+    assert.equal(submissionReplyEnabled(), false);
+    process.env.KNOT_EDITOR_EMAIL_ENABLED = "1";
+    assert.equal(submissionReplyEnabled(), false);
+    process.env.KNOT_EDITOR_EMAIL_AGENTMAIL_TOKEN = "amk_test";
+    assert.equal(submissionReplyEnabled(), true);
+    delete process.env.KNOT_EDITOR_EMAIL_AGENTMAIL_TOKEN;
+    process.env.SMTP_HOST = "smtp.example.com";
+    process.env.MAIL_FROM = "site@example.com";
+    assert.equal(submissionReplyEnabled(), true);
+  } finally {
+    for (const key of ["KNOT_EDITOR_EMAIL_ENABLED", "SMTP_HOST", "MAIL_FROM", "KNOT_EDITOR_EMAIL_AGENTMAIL_TOKEN"]) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  }
+});
