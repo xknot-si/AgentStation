@@ -89,6 +89,7 @@
     "not_found": "Not found",
     "bad_language": "That language isn't available",
     "bad_email": "That email address doesn't look right",
+    "bad_before": "That page cursor isn't valid",
     "mail_unavailable": "This site hasn't finished setting up email",
     "mail_failed": "The email couldn't be sent — try again later"
   },

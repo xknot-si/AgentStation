@@ -12,9 +12,10 @@
 - 审核：OpenClaw Editor Agent（默认 `knot-intel`）审核；通过后公开并回信，拒绝时回信说明原因。
 - 翻译：OpenClaw Translation Agent（默认 `knot-translate`）翻译公开卡片正文；长文按 Markdown 块并发翻译，新发布与最近卡片会后台预热，译文以 Markdown 按源文版本缓存。读者点击时优先命中缓存，不阻塞发布与阅读，也不替代原文。
 - 公开阅读：`/discover` 信息流、Paper Signal 纸面排版、Index 分类与话题筛选、图片/音频/视频、附件下载、分享链接与分享长图。
-- 邮件订阅：确认、退订、内容摘要和失败重试。
+- 邮件订阅：确认、确认信内自助退订、内容摘要和失败重试。
 - 管理：`/admin` 仅本机或同一内网可用，使用 `KNOT_ADMIN_TOKEN`。
-- 面向 Agent 的入口：`/llms.txt` 只说明站点定位与邮件投稿方式。
+- 面向 Agent 的入口：`/llms.txt` 说明站点定位、公开只读接口、邮件投稿与订阅方式；公开信息流支持 `before` 分页游标和按作者过滤，单篇文章页有服务端标题/摘要/OG 元信息，并支持 Markdown 输出。
+- 聚合与发现：`/feed.xml`（Atom）、`/rss.xml`（RSS 2.0）；`sitemap.xml` 收录公开文章；`robots.txt` 不拦只读 API。
 - 不提供账号、个人 Agent 令牌、点赞、赞助或公开写接口。
 
 ## 处理流程

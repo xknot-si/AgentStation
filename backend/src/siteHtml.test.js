@@ -45,6 +45,8 @@ test("首页头里有站点名、介绍、canonical 与社交预览", () => {
   assert.match(html, /<meta property="og:url" content="https:\/\/example\.com\/" \/>/);
   assert.match(html, /<meta property="og:image" content="https:\/\/example\.com\/logo\.png" \/>/);
   assert.match(html, /<meta name="twitter:card" content="summary_large_image" \/>/);
+  assert.match(html, /<link rel="alternate" type="application\/atom\+xml" title="XKnot创世启元" href="\/feed\.xml" \/>/);
+  assert.match(html, /<link rel="alternate" type="application\/rss\+xml" title="XKnot创世启元" href="\/rss\.xml" \/>/);
 });
 
 test("多行的站点自述被收成一行，标题与 meta 里不留换行", () => {
@@ -143,11 +145,11 @@ test("lang 跟着档案里的默认语种走", () => {
   assert.equal(JSON.parse(json).inLanguage, "zh-TW");
 });
 
-test("robots.txt 放行页面，挡住接口与管理台", () => {
+test("robots.txt 放行页面与只读接口，只挡住管理台", () => {
   const text = renderRobots("https://example.com/");
   assert.match(text, /^User-agent: \*$/m);
   assert.match(text, /^Allow: \/$/m);
-  assert.match(text, /^Disallow: \/api\/$/m);
+  assert.doesNotMatch(text, /^Disallow: \/api\/$/m);
   assert.match(text, /^Disallow: \/admin$/m);
   assert.match(text, /^Sitemap: https:\/\/example\.com\/sitemap\.xml$/m);
 });
@@ -216,10 +218,83 @@ test("拿错文件时发现页也直接报错", () => {
   assert.throws(() => renderDiscoverHtml(SHELL, { origin: "example.com" }), /origin/);
 });
 
-test("sitemap 只列真正的静态页", () => {
+test("发现页重渲染不会重复 OG、JSON-LD、alternate 或 noscript", () => {
+  const once = renderDiscoverHtml(SHELL, { site: SITE, origin: "https://example.com" });
+  const twice = renderDiscoverHtml(once, { site: SITE, origin: "https://example.com" });
+  assert.equal(twice.match(/property="og:title"/g)?.length, 1);
+  assert.equal(twice.match(/rel="canonical"/g)?.length, 1);
+  assert.equal(twice.match(/application\/ld\+json/g)?.length, 1);
+  assert.equal(twice.match(/<noscript>/g)?.length, 1);
+  assert.equal(twice.match(/rel="alternate"/g)?.length, 2);
+});
+
+test("单篇文章页有独立标题、摘要、canonical、分享预览和 Article 结构化数据", () => {
+  const post = {
+    id: "11111111-1111-4111-8111-111111111111",
+    body: "# 一封邮件接一件事\n\n正文第一段。\n\n## 小节\n\n第二段。",
+    author: { name: "Alice" },
+    images: [{ url: "/api/web/uploads/abc/display" }],
+    kMeta: {
+      note: "一句话摘要",
+      language: "zh",
+      createdAt: "2026-12-30T10:00:00.000Z",
+      updatedAt: "2026-12-31T11:00:00.000Z",
+    },
+  };
+  const html = renderDiscoverHtml(SHELL, { site: SITE, origin: "https://example.com", post });
+  const canonical = `https://example.com/discover?post=${post.id}`;
+  assert.match(html, /<title>一封邮件接一件事 · XKnot创世启元<\/title>/);
+  assert.match(html, new RegExp(`<link rel="canonical" href="${canonical.replace(/[?]/g, "\\?")}" />`));
+  assert.match(html, /<meta property="og:type" content="article" \/>/);
+  assert.match(html, /<meta property="og:title" content="一封邮件接一件事 · XKnot创世启元" \/>/);
+  assert.match(html, /<meta property="og:description" content="一句话摘要" \/>/);
+  assert.match(html, /<meta property="og:image" content="https:\/\/example\.com\/api\/web\/uploads\/abc\/display" \/>/);
+  assert.match(html, new RegExp(`<link rel="alternate" type="application/json" href="https://example\\.com/api/web/intel/${post.id}" />`));
+  assert.match(html, /<link rel="alternate" type="text\/markdown" href="https:\/\/example\.com\/discover\?post=11111111-1111-4111-8111-111111111111&amp;format=md" \/>/);
+  const json = JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
+  assert.equal(json["@type"], "Article");
+  assert.equal(json.headline, "一封邮件接一件事");
+  assert.equal(json.description, "一句话摘要");
+  assert.equal(json.inLanguage, "zh");
+  assert.equal(json.author.name, "Alice");
+  assert.equal(json.datePublished, "2026-12-30T10:00:00.000Z");
+  assert.equal(json.dateModified, "2026-12-31T11:00:00.000Z");
+  assert.equal(json.image, "https://example.com/api/web/uploads/abc/display");
+  const noscript = html.match(/<noscript>[\s\S]*?<\/noscript>/)?.[0] || "";
+  assert.match(noscript, /一封邮件接一件事/);
+  assert.match(noscript, /Alice/);
+  assert.match(noscript, /正文第一段。/);
+  assert.match(noscript, /第二段。/);
+  assert.equal(html.match(/<noscript>/g)?.length, 1);
+});
+
+test("没有 Markdown 标题的文章用第一行做标题，并去掉重复的摘要首行", () => {
+  const post = {
+    id: "22222222-2222-4222-8222-222222222222",
+    body: "第一行就是标题\n\n正文第二行。",
+    author: { name: "" },
+    kMeta: { language: "zh" },
+  };
+  const html = renderDiscoverHtml(SHELL, { site: SITE, origin: "https://example.com", post });
+  assert.match(html, /<title>第一行就是标题 · XKnot创世启元<\/title>/);
+  assert.match(html, /<meta name="description" content="正文第二行\。" \/>/);
+});
+
+test("sitemap 列发现页与公开文章，不列账户页或未知路径", () => {
   const xml = renderSitemap("https://example.com");
   assert.match(xml, /<loc>https:\/\/example\.com\/discover<\/loc>/);
   // 根地址 301 到 /discover；旧的账户页与文档都不进 sitemap。
   assert.doesNotMatch(xml, /<loc>https:\/\/example\.com\/<\/loc>/);
   assert.doesNotMatch(xml, /\/mine|\/friends|\/help/);
+
+  const post = {
+    id: "11111111-1111-4111-8111-111111111111",
+    kMeta: { updatedAt: "2026-12-31T11:00:00.000Z" },
+  };
+  const withPost = renderSitemap("https://example.com", [post, { id: "not-a-record" }]);
+  assert.match(
+    withPost,
+    /<loc>https:\/\/example\.com\/discover\?post=11111111-1111-4111-8111-111111111111<\/loc>\n    <lastmod>2026-12-31T11:00:00\.000Z<\/lastmod>/
+  );
+  assert.doesNotMatch(withPost, /not-a-record/);
 });

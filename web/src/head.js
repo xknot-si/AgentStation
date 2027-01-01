@@ -16,14 +16,25 @@ export function pageTitle({ routeName, siteName, t }) {
   return key ? `${siteName} · ${t(key)}` : siteName;
 }
 
+/** 单篇文章的标题：文章名在前，站点名在后。 */
+export function postPageTitle({ siteName, title }) {
+  const postTitle = String(title || "").trim();
+  const site = String(siteName || "").trim();
+  if (!postTitle) return site;
+  return site ? `${postTitle} · ${site}` : postTitle;
+}
+
 /** 规范地址只留路径：查询串与尾斜杠都不进 canonical，根地址仍写成一个 /。 */
-export function canonicalPath(routePath) {
+export function canonicalPath(routePath, query = {}) {
   const value = String(routePath || "/");
   const trimmed = value.replace(/\/+$/, "");
-  return trimmed === "" ? "/" : trimmed;
+  const pathname = trimmed === "" ? "/" : trimmed;
+  const post = typeof query?.post === "string" ? query.post.trim() : "";
+  // 文章深链的唯一身份在查询串里：过滤条件不改变规范地址，但 post 必须保留。
+  return pathname === "/discover" && post ? `/discover?post=${encodeURIComponent(post)}` : pathname;
 }
 
 /** 绝对地址：入口生成的 canonical 带域名，客户端更新时必须用同一个域名。 */
-export function canonicalUrl(origin, routePath) {
-  return `${String(origin || "").replace(/\/+$/, "")}${canonicalPath(routePath)}`;
+export function canonicalUrl(origin, routePath, query) {
+  return `${String(origin || "").replace(/\/+$/, "")}${canonicalPath(routePath, query)}`;
 }

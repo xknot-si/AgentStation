@@ -38,14 +38,16 @@ export function createHtmlRenderer({ dir, profile = null, origin = "" } = {}) {
     }
   }
 
-  function render(file, kind) {
+  function render(file, kind, options = {}) {
     let mtime;
     try {
       mtime = fs.statSync(file).mtimeMs;
     } catch {
       return null;
     }
-    const key = `${file}:${mtime}:${stamp()}:${base}`;
+    const post = options.post || null;
+    const postKey = post ? `${post.id}:${post.kMeta?.updatedAt || ""}` : "";
+    const key = `${file}:${mtime}:${stamp()}:${base}:${kind}:${postKey}`;
     const hit = cache.get(key);
     if (hit !== undefined) return hit;
 
@@ -54,7 +56,7 @@ export function createHtmlRenderer({ dir, profile = null, origin = "" } = {}) {
     try {
       if (kind === "discover") {
         // 发现页没有绝对地址也能自洽：相对 canonical 在任何域名下都指向自己。
-        html = renderDiscoverHtml(template, { site: site(), origin: base });
+        html = renderDiscoverHtml(template, { site: site(), origin: base, post });
       } else if (base) {
         html = renderEntryHtml(template, { site: site(), origin: base });
       } else {
@@ -73,8 +75,8 @@ export function createHtmlRenderer({ dir, profile = null, origin = "" } = {}) {
 
   return {
     origin: base,
-    send(res, file, kind) {
-      const html = render(file, kind);
+    send(res, file, kind, options = {}) {
+      const html = render(file, kind, options);
       if (html == null) return res.status(404).type("text/plain").send("not found\n");
       res.type("text/html; charset=utf-8").send(html);
     },

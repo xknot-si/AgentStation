@@ -41,7 +41,11 @@ function openSubscribe() {
 watchEffect(() => {
   if (typeof document === "undefined") return;
   document.title = pageTitle({ routeName: route.name, siteName: siteName.value, t });
-  const href = canonicalUrl(window.location.origin, route.path);
+});
+
+watchEffect(() => {
+  if (typeof document === "undefined") return;
+  const href = canonicalUrl(window.location.origin, route.path, route.query);
   let link = document.querySelector('link[rel="canonical"]');
   if (!link) {
     link = document.createElement("link");

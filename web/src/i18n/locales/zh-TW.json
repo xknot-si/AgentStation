@@ -89,6 +89,7 @@
     "not_found": "沒有找到",
     "bad_language": "不支援這個語種",
     "bad_email": "郵箱地址不正確",
+    "bad_before": "分頁游標無效",
     "mail_unavailable": "站點的郵件發送還沒有設定好",
     "mail_failed": "郵件沒有寄出，請稍後再試"
   },

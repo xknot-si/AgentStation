@@ -43,7 +43,7 @@ function profileOf(site, updatedAt = "2026-10-26T00:00:00Z") {
 
 const SITE = { name: "example", tagline: "Vibe coding for fun.", intro: "A personal Knot." };
 
-function send(renderer, dir, kind) {
+function send(renderer, dir, kind, options) {
   let body = "";
   const res = {
     type() {
@@ -57,7 +57,7 @@ function send(renderer, dir, kind) {
       return res;
     },
   };
-  renderer.send(res, path.join(dir, kind === "discover" ? "discover.html" : "index.html"), kind);
+  renderer.send(res, path.join(dir, kind === "discover" ? "discover.html" : "index.html"), kind, options);
   return body;
 }
 
@@ -146,4 +146,19 @@ test("文件不在时说没找到，而不是发出一段空内容", () => {
     "index"
   );
   assert.equal(status, 404);
+});
+
+test("单篇发现页按文章 id 分开渲染与缓存，不会串到另一篇", () => {
+  const dir = dist();
+  const renderer = createHtmlRenderer({ dir, profile: profileOf(SITE), origin: "https://example.com" });
+  const first = send(renderer, dir, "discover", {
+    post: { id: "11111111-1111-4111-8111-111111111111", body: "# 第一篇\n\n正文。", kMeta: {} },
+  });
+  const second = send(renderer, dir, "discover", {
+    post: { id: "22222222-2222-4222-8222-222222222222", body: "# 第二篇\n\n正文。", kMeta: {} },
+  });
+  assert.match(first, /<title>第一篇 · example<\/title>/);
+  assert.match(second, /<title>第二篇 · example<\/title>/);
+  assert.match(first, /discover\?post=11111111-1111-4111-8111-111111111111/);
+  assert.match(second, /discover\?post=22222222-2222-4222-8222-222222222222/);
 });

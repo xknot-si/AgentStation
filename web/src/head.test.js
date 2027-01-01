@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canonicalPath, canonicalUrl, pageTitle, PAGE_TITLE_KEYS } from "./head.js";
+import { canonicalPath, canonicalUrl, pageTitle, postPageTitle, PAGE_TITLE_KEYS } from "./head.js";
 
 test("页面标题跟路由走，发现页有标题，其余只写站点名", () => {
   const t = (key) => `[${key}]`;
@@ -19,6 +19,21 @@ test("尾斜杠与空路径收敛到同一个地址", () => {
   assert.equal(canonicalPath("/"), "/");
   assert.equal(canonicalPath(""), "/");
   assert.equal(canonicalPath("/discover/"), "/discover");
+});
+
+test("文章深链保留 post，过滤条件不改变规范地址", () => {
+  const post = "11111111-1111-4111-8111-111111111111";
+  assert.equal(canonicalPath("/discover", { post }), `/discover?post=${post}`);
+  assert.equal(canonicalPath("/discover", { post, category: "AI" }), `/discover?post=${post}`);
+  assert.equal(canonicalPath("/discover", { category: "AI" }), "/discover");
+  assert.equal(canonicalPath("/discover/", { post }), `/discover?post=${post}`);
+  assert.equal(canonicalUrl("https://example.com/", "/discover", { post }), `https://example.com/discover?post=${post}`);
+});
+
+test("单篇标题是文章名在前、站点名在后", () => {
+  assert.equal(postPageTitle({ siteName: "站", title: "文章" }), "文章 · 站");
+  assert.equal(postPageTitle({ siteName: "站", title: "" }), "站");
+  assert.equal(postPageTitle({ siteName: "", title: "文章" }), "文章");
 });
 
 test("标题表只指向真实存在的文案键", () => {

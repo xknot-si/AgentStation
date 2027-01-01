@@ -14,6 +14,7 @@ import {
   removeSubscription,
   requestSubscription,
   runSubscriptionDigest,
+  subscriptionHeaders,
   subscriptionsCanSend,
   unsubscribeSubscription,
 } from "./subscriptions.js";
@@ -23,6 +24,14 @@ const INTEL = "22222222-2222-4222-8222-222222222222";
 const TOKEN = "a".repeat(64);
 const UNSUB = "b".repeat(64);
 const NOW = new Date("2026-12-26T10:00:00.000Z");
+
+test("subscription mail headers carry the same one-click unsubscribe URL", () => {
+  const url = `https://example.test/api/web/subscriptions/unsubscribe?token=${UNSUB}`;
+  assert.deepEqual(subscriptionHeaders(url), {
+    "List-Unsubscribe": `<${url}>`,
+    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+  });
+});
 
 test("subscription tokens are 256-bit lowercase hex and only their hash is stored for confirmation", () => {
   const token = newSubscriptionToken();

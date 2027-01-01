@@ -6,7 +6,7 @@ function line(value, fallback = "") {
 }
 
 // /llms.txt is the only machine-facing document. It states what this site is and
-// how to submit by email; there is no token API and no account to register.
+// how to read it without a token and submit by email. There is no account to register.
 export function renderLlms({ profileFile, env = process.env, publicWebOrigin = "" } = {}) {
   const { site } = readProfileSync(profileFile);
   const brand = brandView(site);
@@ -16,6 +16,7 @@ export function renderLlms({ profileFile, env = process.env, publicWebOrigin = "
   const mailbox = line(env.MAIL_FROM || env.SMTP_FROM || env.IMAP_USER || site?.contact || "", "");
   const contact = line(site?.contact || "", "");
   const english = locale === "en";
+  const url = (pathname) => `${origin}${pathname}`;
   const lines = [];
   lines.push(`# ${name}`);
   if (site?.tagline) lines.push("", `> ${line(site.tagline)}`);
@@ -25,10 +26,54 @@ export function renderLlms({ profileFile, env = process.env, publicWebOrigin = "
   lines.push(
     "",
     english
-      ? "A public, read-only collection of articles submitted by email and selected by an editor. Visitors can browse and subscribe by email. There are no user accounts and no token API."
-      : "这是一个公开、只读的内容站。文章通过邮件投稿，经编辑筛选后发布；访客可以浏览并通过邮件订阅。站点没有用户账号，也没有令牌 API。"
+      ? "A public, read-only collection of articles submitted by email and selected by an editor. Visitors can browse and subscribe by email. There are no user accounts or personal access tokens; the read-only endpoints below are anonymous and need no token."
+      : "这是一个公开、只读的内容站。文章通过邮件投稿，经编辑筛选后发布；访客可以浏览并通过邮件订阅。站点没有用户账号或个人访问令牌；下面的只读接口匿名可用，无需令牌。"
   );
   if (origin) lines.push("", `${english ? "Website: " : "网站："}${origin}`);
+  lines.push("");
+  lines.push(english ? "## Machine-readable endpoints" : "## 机器可读接口");
+  lines.push(
+    "",
+    english
+      ? "Prefer these anonymous endpoints over scraping HTML. They are GET and return UTF-8 JSON unless noted."
+      : "优先使用下面的匿名接口，不必抓取 HTML。除特别说明外均为 GET，返回 UTF-8 JSON。"
+  );
+  for (const [label, pathname] of [
+    [english ? "Health" : "健康检查", "/api/health"],
+    [english ? "Site and feature flags" : "站点信息与功能开关", "/api/web/site"],
+    [english ? "Full public board (up to 60 latest posts, Markdown bodies)" : "完整公开快照（最多 60 条最新内容，含 Markdown 正文）", "/discover.json"],
+    [english ? "Instance board snapshot (ETag/304)" : "实例快照（支持 ETag/304）", "/api/web/board"],
+    [english ? "Categories and topics" : "分类与话题", "/api/web/facets"],
+    [english ? "Today's counts" : "今日数量", "/api/web/today"],
+    [english ? "Public feed, 30 items per page" : "公开信息流，每页 30 条", "/api/web/information"],
+    [english ? "Atom feed" : "Atom 订阅源", "/feed.xml"],
+    [english ? "RSS 2.0 feed" : "RSS 2.0 订阅源", "/rss.xml"],
+  ]) {
+    lines.push(`- [${label}](${url(pathname)})`);
+  }
+  lines.push(
+    "",
+    english
+      ? `- One public post JSON: ${url("/api/web/intel/")}<id>`
+      : `- 单篇公开内容 JSON：${url("/api/web/intel/")}<id>`,
+    english
+      ? `- Post page HTML: ${url("/discover?post=")}<id> (add Accept: text/markdown or ?format=md for Markdown)`
+      : `- 文章页 HTML：${url("/discover?post=")}<id>（带 Accept: text/markdown 或 ?format=md 可取 Markdown）`,
+    english
+      ? `- Translation state: ${url("/api/web/intel/")}<id>/translation?lang=zh-CN`
+      : `- 翻译状态：${url("/api/web/intel/")}<id>/translation?lang=zh-CN`,
+    english
+      ? `- Request a translation: POST ${url("/api/web/intel/")}<id>/translation with JSON {"lang":"zh-CN"}. Returns 200 when ready or 202 while pending. Only requests that need to generate a new translation count toward the per-IP limit of 20 per minute.`
+      : `- 请求翻译：POST ${url("/api/web/intel/")}<id>/translation，JSON 为 {"lang":"zh-CN"}。已就绪返回 200，排队中返回 202。只有真正需要生成新译文的请求才计入每 IP 每分钟 20 次的限额。`,
+    "",
+    english
+      ? "The feed returns 30 newest public posts per page with `information`, `nextBefore`, and `hasMore`. Continue with `/api/web/information?before=<nextBefore>`; stop when `hasMore` is false. Optional filters: `category`, `topic` (values from `/api/web/facets`), and `author` (exact case-insensitive byline). An invalid `before` returns 400 `bad_before`."
+      : "信息流每页返回 30 条最新公开内容，字段为 `information`、`nextBefore`、`hasMore`。下一页请求 `/api/web/information?before=<nextBefore>`，`hasMore` 为 false 时停止。可选过滤：`category`、`topic`（取值来自 `/api/web/facets`）和 `author`（按署名精确匹配，忽略大小写）。无效的 `before` 返回 400 `bad_before`。",
+    "",
+    english
+      ? "`/discover.json` and `/api/web/board` include the latest public board with Markdown bodies and support ETag/304."
+      : "`/discover.json` 和 `/api/web/board` 包含最新公开快照与 Markdown 正文，支持 ETag/304。"
+  );
   lines.push("");
   lines.push(english ? "## How to submit" : "## 如何投稿");
   if (mailbox) {
@@ -45,6 +90,18 @@ export function renderLlms({ profileFile, env = process.env, publicWebOrigin = "
     english
       ? "Every submission is reviewed. Accepted articles are published and receive a reply with a link; rejected or non-submission messages receive a reply explaining why. Private letters, invitations, advertising, automated messages and thread replies are not published."
       : "每封投稿都会审核。通过的稿件会公开，并收到带文章链接的回复；未采用或并非投稿的邮件也会收到说明原因的回信。私人信件、邀请函、广告、自动邮件和讨论串回复不会发布。"
+  );
+  lines.push("");
+  lines.push(english ? "## Email subscriptions" : "## 邮件订阅");
+  lines.push(
+    "",
+    english
+      ? `When enabled by the site, POST ${url("/api/web/subscriptions")} with JSON {"email":"you@example.com","locale":"zh-CN"} returns 202 {"ok":true} and sends a confirmation email. The address is not subscribed until the link in that email is opened. Confirmation and digest emails include an unsubscribe link, and their headers support one-click POST. Only subscribe an address you control. A pending address can be re-requested once per minute; subscription requests are limited to 8 per 10 minutes per IP.`
+      : `站点开启订阅后，POST ${url("/api/web/subscriptions")}，JSON 为 {"email":"you@example.com","locale":"zh-CN"}，返回 202 {"ok":true} 并发送确认邮件。只有打开邮件里的确认链接后，这个地址才算订阅成功。确认信和摘要邮件都带退订链接，邮件头支持一键 POST 退订。只订阅你自己控制的邮箱。待确认地址每分钟最多重发一次；订阅请求每 IP 每 10 分钟最多 8 次。`,
+    "",
+    english
+      ? "Confirmation and unsubscribe URLs carry opaque tokens delivered only by email. Do not construct or publish them."
+      : "确认与退订链接带不透明令牌，只会通过邮件送达；不要自行拼接或公开这些地址。"
   );
   if (contact) lines.push("", `${english ? "Contact: " : "联系："}${contact}`);
   lines.push("");

@@ -13,11 +13,21 @@ const SITE = { name: "观测站", contact: "hello@example.test" };
 const ORIGIN = "https://test.xknot.si";
 
 test("the confirmation mail carries the link in both the text and HTML parts", () => {
-  const message = subscriptionConfirmMail({ site: SITE, origin: ORIGIN, locale: "zh-CN", token: TOKEN });
+  const unsubscribeUrl = `${ORIGIN}/api/web/subscriptions/unsubscribe?token=${TOKEN}`;
+  const message = subscriptionConfirmMail({
+    site: SITE,
+    origin: ORIGIN,
+    locale: "zh-CN",
+    token: TOKEN,
+    unsubscribeUrl,
+  });
   const link = `${ORIGIN}/api/web/subscriptions/confirm?token=${TOKEN}`;
   assert.equal(message.subject, "确认订阅 观测站");
   assert.ok(message.text.includes(link));
   assert.ok(message.html.includes(`href="${link}"`));
+  assert.ok(message.text.includes(unsubscribeUrl));
+  assert.ok(message.html.includes(`href="${unsubscribeUrl}"`));
+  assert.ok(message.text.includes("取消订阅"));
   assert.ok(message.text.includes(`${SUBSCRIPTION_CONFIRM_TTL_HOURS} 小时内有效`));
   assert.ok(message.text.includes("hello@example.test"));
 });

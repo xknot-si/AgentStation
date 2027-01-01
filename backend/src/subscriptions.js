@@ -63,11 +63,16 @@ function mailUnavailable() {
 }
 
 // 确认信只走本机 SMTP：不占登录密钥的委托发信额度，也能带上「退订」的邮件头。
-export async function sendSubscriptionConfirmation({ to, locale, token, site, origin }) {
+export async function sendSubscriptionConfirmation({ to, locale, token, unsubscribeToken, site, origin }) {
   const mail = createMailClient();
   if (!mail.smtpReady) throw mailUnavailable();
-  const message = subscriptionConfirmMail({ site, origin, locale, token });
-  await mail.send({ to, ...message });
+  const unsubscribeUrl = unsubscribeToken ? subscriptionLink(origin, "unsubscribe", unsubscribeToken) : "";
+  const message = subscriptionConfirmMail({ site, origin, locale, token, unsubscribeUrl });
+  await mail.send({
+    to,
+    ...message,
+    ...(unsubscribeUrl ? { headers: subscriptionHeaders(unsubscribeUrl) } : {}),
+  });
 }
 
 function iso(value) {
@@ -90,6 +95,15 @@ export function digestExcerpt(body, max = SUBSCRIPTION_DIGEST_EXCERPT_CHARS) {
 function subscriptionLink(origin, pathname, token) {
   const base = String(origin || "").replace(/\/+$/, "");
   return `${base}/api/web/subscriptions/${pathname}?token=${encodeURIComponent(token)}`;
+}
+
+// 退订链接同时放进正文和邮件头：邮件客户端可以走 RFC 8058 的一键退订，
+// 不依赖读者点开网页。
+export function subscriptionHeaders(unsubscribeUrl) {
+  return {
+    "List-Unsubscribe": `<${unsubscribeUrl}>`,
+    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+  };
 }
 
 /**
@@ -367,10 +381,7 @@ export async function runSubscriptionDigest(
       await mailer({
         to: subscription.email,
         ...message,
-        headers: {
-          "List-Unsubscribe": `<${unsubscribeUrl}>`,
-          "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
-        },
+        headers: subscriptionHeaders(unsubscribeUrl),
       });
       await markDigestSent(pool, subscription.id, pending.pendingIds, now);
       sent += 1;

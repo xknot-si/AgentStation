@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import { firstLine } from "@knot/markdown";
 import AppButton from "../components/AppButton.vue";
 import InformationCard from "../components/InformationCard.vue";
 import FilterRail from "../components/FilterRail.vue";
@@ -13,6 +14,8 @@ import { startPolling } from "../polling.js";
 import { useSiteStore } from "../stores/site.js";
 import { useFilterStore } from "../stores/filters.js";
 import { cardProps } from "../cardProps.js";
+import { pageTitle, postPageTitle } from "../head.js";
+import { splitStory } from "../story.js";
 import { t } from "../i18n/index.js";
 
 const route = useRoute();
@@ -47,6 +50,19 @@ let feedObserver = null;
 let feedPoll = null;
 let refreshing = false;
 let loadToken = 0;
+
+function syncPostTitle() {
+  if (typeof document === "undefined") return;
+  if (!postQ.value) {
+    document.title = pageTitle({ routeName: route.name, siteName: site.brandName, t });
+    return;
+  }
+  const item = items.value.find((row) => row.id === postQ.value);
+  if (!item) return;
+  const story = splitStory(item.body || "");
+  const title = story.title || firstLine(item.body || "") || item.kMeta?.note || "";
+  document.title = postPageTitle({ siteName: site.brandName, title });
+}
 
 function applyBoard(board) {
   if (board?.facets) filters.setFacets(board.facets);
@@ -221,6 +237,8 @@ onBeforeUnmount(() => {
   feedPoll?.stop();
   feedPoll = null;
 });
+
+watch([postQ, () => items.value, () => site.brandName], syncPostTitle, { immediate: true });
 
 watch([feedReady, () => items.value.length, moreAvailable], async () => {
   await nextTick();

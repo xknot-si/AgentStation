@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import express from "express";
+import { apiNotFound } from "./apiFallback.js";
 import { webRouter } from "./web.js";
 
 function listen(app) {
@@ -40,7 +41,10 @@ test("the public API has no account, token, like or sponsor routes", async () =>
     const base = `http://127.0.0.1:${server.address().port}`;
     const feed = await fetch(`${base}/api/web/information`);
     assert.equal(feed.status, 200);
-    assert.deepEqual((await feed.json()).information, []);
+    const feedData = await feed.json();
+    assert.deepEqual(feedData.information, []);
+    assert.equal(feedData.nextBefore, null);
+    assert.equal(feedData.hasMore, false);
     for (const pathname of [
       "/api/web/people",
       "/api/web/sponsors",
@@ -51,6 +55,76 @@ test("the public API has no account, token, like or sponsor routes", async () =>
     }
     const subscribe = await fetch(`${base}/api/web/subscriptions`, { method: "POST", body: "{}" });
     assert.equal(subscribe.status, 404);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("unknown API paths return JSON instead of the default HTML 404", async () => {
+  const app = express();
+  app.use("/api", apiNotFound);
+  const server = await listen(app);
+  try {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/no-such-route`);
+    assert.equal(response.status, 404);
+    assert.match(response.headers.get("content-type") || "", /application\/json/);
+    assert.deepEqual(await response.json(), { error: "not_found" });
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("the subscription route passes the stored unsubscribe token to the confirmation mail", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "knot-subscribe-"));
+  const unsubscribeToken = "b".repeat(64);
+  const sent = [];
+  const pool = {
+    async query(sql) {
+      if (sql.includes("FROM email_subscriptions")) return { rows: [] };
+      if (sql.includes("INSERT INTO email_subscriptions")) {
+        return {
+          rows: [
+            {
+              id: "11111111-1111-4111-8111-111111111111",
+              email: "reader@example.com",
+              locale: "en",
+              unsubscribe_token: unsubscribeToken,
+            },
+          ],
+        };
+      }
+      throw new Error(`unexpected query: ${sql}`);
+    },
+  };
+  const app = express();
+  app.use(express.json());
+  app.use(
+    "/api/web",
+    webRouter({
+      pool,
+      uploadDir: dir,
+      profile: { view: () => ({ site: null }) },
+      board: async () => null,
+      publicWebOrigin: "https://example.com",
+      subscriptionEnabled: true,
+      sendSubscription: async (message) => sent.push(message),
+    })
+  );
+  const server = await listen(app);
+  try {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/web/subscriptions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "reader@example.com", locale: "en" }),
+    });
+    assert.equal(response.status, 202);
+    assert.deepEqual(await response.json(), { ok: true });
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].to, "reader@example.com");
+    assert.equal(sent[0].unsubscribeToken, unsubscribeToken);
+    assert.match(sent[0].token, /^[0-9a-f]{64}$/);
+    assert.notEqual(sent[0].token, sent[0].unsubscribeToken);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     rmSync(dir, { recursive: true, force: true });

@@ -89,6 +89,7 @@
     "not_found": "没有找到",
     "bad_language": "不支持这个语种",
     "bad_email": "邮箱地址不正确",
+    "bad_before": "分页游标无效",
     "mail_unavailable": "站点的邮件发送还没有配置好",
     "mail_failed": "邮件没有发出去，请稍后再试"
   },

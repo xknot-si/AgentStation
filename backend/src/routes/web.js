@@ -109,11 +109,21 @@ export function webRouter({
   router.get("/information", async (req, res) => {
     res.set("Cache-Control", ANON_CACHE);
     const before = String(req.query.before || "").trim();
-    const anchor = before && INTEL_ID.test(before) ? before : null;
-    const filters = { category: req.query.category, topic: req.query.topic };
-    const rows = await listPublicIntel(pool, 30, anchor, filters);
-    const information = (await presentIntelRows(pool, rows)).map(intelRecord);
-    res.json({ information });
+    if (before && !INTEL_ID.test(before)) return res.status(400).json({ error: "bad_before" });
+    const filters = {
+      category: req.query.category,
+      topic: req.query.topic,
+      author: req.query.author,
+    };
+    const rows = await listPublicIntel(pool, 31, before || null, filters);
+    const page = rows.slice(0, 30);
+    const information = (await presentIntelRows(pool, page)).map(intelRecord);
+    const hasMore = rows.length > 30;
+    res.json({
+      information,
+      nextBefore: hasMore ? page[page.length - 1].id : null,
+      hasMore,
+    });
   });
 
   router.get("/intel/:id", async (req, res) => {
@@ -229,6 +239,7 @@ export function webRouter({
             to: result.subscription.email,
             locale: result.subscription.locale,
             token: result.token,
+            unsubscribeToken: result.subscription.unsubscribe_token,
             site: subscriptionSite(),
             origin: publicWebOrigin,
           });

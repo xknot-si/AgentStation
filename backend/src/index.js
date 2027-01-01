@@ -12,12 +12,14 @@ import { getPool } from "./db.js";
 import { assertSchemaVersion } from "./schema.js";
 import { adminRouter } from "./routes/admin.js";
 import { adminPageRouter } from "./routes/adminPage.js";
+import { apiNotFound } from "./routes/apiFallback.js";
 import { webRouter } from "./routes/web.js";
-import { resumePendingReviews } from "./intel.js";
+import { loadPublicIntel, resumePendingReviews } from "./intel.js";
 import { prewarmRecentTranslations, resumePendingTranslations } from "./translations.js";
 import { loadSystemPolicy, publicBoardEnabled } from "./system.js";
 import { createHtmlRenderer } from "./pageHtml.js";
 import { renderRobots, renderSitemap } from "./siteHtml.js";
+import { renderAtomFeed, renderRssFeed } from "./feed.js";
 import { recordPath } from "./recordUrl.js";
 import { startSubscriptionDigest } from "./subscriptions.js";
 import { startEmailSubmissionPoller } from "./emailSubmissions.js";
@@ -117,6 +119,7 @@ app.use(
     subscriptionEnabled: bootstrap.subscriptionEnabled,
   })
 );
+app.use("/api", apiNotFound);
 
 // The sole machine-facing entry: explain the site and the email submission path.
 app.get("/llms.txt", (_req, res) => {
@@ -159,16 +162,45 @@ if (bootstrap.staticWebDir && fs.existsSync(bootstrap.staticWebDir)) {
 
   // robots.txt 与 sitemap.xml 是同一件事：站点地图里必须是绝对地址，
   // 没配公开地址时宁可不发，也不写一个相对的 loc。
-  for (const [route, type, renderText] of [
-    ["/robots.txt", "text/plain; charset=utf-8", renderRobots],
-    ["/sitemap.xml", "application/xml; charset=utf-8", renderSitemap],
+  app.get("/robots.txt", (_req, res, next) => {
+    if (fs.existsSync(path.join(dir, "robots.txt"))) return next();
+    if (!render.origin) return next();
+    res.type("text/plain; charset=utf-8").send(renderRobots(render.origin));
+  });
+  app.get("/sitemap.xml", async (_req, res, next) => {
+    if (fs.existsSync(path.join(dir, "sitemap.xml"))) return next();
+    if (!render.origin) return next();
+    try {
+      let posts = [];
+      if (publicBoardEnabled()) {
+        await discoverBoard.file();
+        const board = await discoverBoard.read();
+        posts = Array.isArray(board?.information) ? board.information : [];
+      }
+      res.type("application/xml; charset=utf-8").send(renderSitemap(render.origin, posts));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  for (const [route, type, renderFeed] of [
+    ["/feed.xml", "application/atom+xml; charset=utf-8", renderAtomFeed],
+    ["/rss.xml", "application/rss+xml; charset=utf-8", renderRssFeed],
   ]) {
-    app.get(route, (_req, res, next) => {
-      if (fs.existsSync(path.join(dir, route.slice(1)))) return next();
+    app.get(route, async (_req, res, next) => {
+      if (!publicBoardEnabled()) return res.status(404).json({ error: "not_found" });
       if (!render.origin) return next();
-      res.type(type).send(renderText(render.origin));
+      try {
+        await discoverBoard.file();
+        const board = await discoverBoard.read();
+        res.set("Cache-Control", "public, max-age=300");
+        res.type(type).send(renderFeed(board || {}, { origin: render.origin }));
+      } catch (error) {
+        next(error);
+      }
     });
   }
+  app.get("/atom.xml", (_req, res) => res.redirect(301, "/feed.xml"));
 
   // /discover 有自己的静态壳（canonical 指向 /discover）。没有这份文件时宁可 404，
   // 也不要回 index.html：那样地址是 /discover，canonical 却指着首页。
@@ -190,11 +222,32 @@ if (bootstrap.staticWebDir && fs.existsSync(bootstrap.staticWebDir)) {
     res.redirect(301, target);
   });
 
-  app.get(["/discover", "/discover/"], (_req, res, next) => {
+  app.get(["/discover", "/discover/"], async (req, res, next) => {
     const file = path.join(dir, "discover.html");
     if (!fs.existsSync(file)) return next();
-    res.set("Cache-Control", "no-cache");
-    render.send(res, file, "discover");
+    try {
+      const id = typeof req.query.post === "string" ? req.query.post.trim() : "";
+      const post = id
+        ? await loadPublicIntel(pool, id).catch((error) => {
+            console.error(`knot-backend 读取单篇公开内容失败：${String(error?.code || "error").slice(0, 80)}`);
+            return null;
+          })
+        : null;
+      const markdownRequested =
+        post &&
+        (String(req.query.format || "").toLowerCase() === "md" ||
+          req.accepts(["text/html", "text/markdown"]) === "text/markdown");
+      res.set("Vary", "Accept");
+      if (markdownRequested) {
+        res.set("Cache-Control", "public, max-age=10");
+        res.type("text/markdown; charset=utf-8").send(String(post.body || ""));
+        return;
+      }
+      res.set("Cache-Control", "no-cache");
+      render.send(res, file, "discover", { post });
+    } catch (error) {
+      next(error);
+    }
   });
 
   // 根路径直接进入公开信息流；`/index.html` 仍发带站点自述的入口壳，

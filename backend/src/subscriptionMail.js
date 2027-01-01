@@ -44,6 +44,7 @@ const COPY = {
       after: "确认后，站里有新内容时，你会收到一封摘要邮件。",
       ttl: `链接 ${SUBSCRIPTION_CONFIRM_TTL_HOURS} 小时内有效。`,
       ignore: "如果这不是你本人的操作，请忽略这封邮件，什么也不会发生。",
+      unsubscribe: "取消订阅",
       siteLine: (name, url) => `站点：${name}${url ? `  ${url}` : ""}`,
       contact: (contact) => `需要帮助？联系 ${contact}`,
     },
@@ -87,6 +88,7 @@ const COPY = {
       after: "確認後，站點有新內容時，你會收到一封摘要郵件。",
       ttl: `連結 ${SUBSCRIPTION_CONFIRM_TTL_HOURS} 小時內有效。`,
       ignore: "如果這不是你本人的操作，請忽略這封郵件，什麼也不會發生。",
+      unsubscribe: "取消訂閱",
       siteLine: (name, url) => `站點：${name}${url ? `  ${url}` : ""}`,
       contact: (contact) => `需要協助？聯絡 ${contact}`,
     },
@@ -130,6 +132,7 @@ const COPY = {
       after: "Once confirmed, you will get one summary email whenever the site publishes new content.",
       ttl: `The link is valid for ${SUBSCRIPTION_CONFIRM_TTL_HOURS} hours.`,
       ignore: "If you did not request this, just ignore this email — nothing will change.",
+      unsubscribe: "Unsubscribe",
       siteLine: (name, url) => `Site: ${name}${url ? `  ${url}` : ""}`,
       contact: (contact) => `Need help? Contact ${contact}`,
     },
@@ -234,11 +237,13 @@ function confirmUrl(origin, token) {
 }
 
 // 确认订阅信。返回 subject / text / html 三件套；正文里的链接与 HTML 里的是同一个。
-export function subscriptionConfirmMail({ site, origin, locale, token }) {
+// 退订链接用注册时就生成的退订令牌：确认之前想取消这次订阅也能一次完成。
+export function subscriptionConfirmMail({ site, origin, locale, token, unsubscribeUrl = "" }) {
   const parts = mailSite(site, origin);
   const copy = copyFor(locale);
   const link = confirmUrl(origin, token);
   const signature = signatureText(copy.confirm, parts);
+  const unsubscribe = String(unsubscribeUrl || "").trim();
 
   const text = [
     copy.confirm.greeting,
@@ -250,6 +255,7 @@ export function subscriptionConfirmMail({ site, origin, locale, token }) {
     copy.confirm.after,
     copy.confirm.ttl,
     copy.confirm.ignore,
+    ...(unsubscribe ? ["", copy.confirm.unsubscribe, unsubscribe] : []),
     "",
     ...signature,
   ].join("\n");
@@ -278,6 +284,11 @@ export function subscriptionConfirmMail({ site, origin, locale, token }) {
       `<p style="margin:0;font-family:${EMAIL_FONT};font-size:14px;line-height:1.7;color:#65676B;">${escapeSubscriptionHtml(
         copy.confirm.ignore
       )}</p>`,
+      unsubscribe
+        ? `<p style="margin:16px 0 0;font-family:${EMAIL_FONT};font-size:12px;line-height:1.6;"><a href="${escapeSubscriptionHtml(
+            unsubscribe
+          )}" style="color:#8A8D91;">${escapeSubscriptionHtml(copy.confirm.unsubscribe)}</a></p>`
+        : "",
       `<hr style="border:0;border-top:1px solid #E4E6EB;margin:24px 0 16px;" />`,
       footerHtml(copy.confirm, parts),
     ].join("\n"),

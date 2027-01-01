@@ -26,7 +26,7 @@ function profileFile() {
   return { dir, file };
 }
 
-test("llms.txt describes the site and the email-only submission path", () => {
+test("llms.txt describes the site, its public endpoints, and the email-only submission path", () => {
   const { dir, file } = profileFile();
   try {
     const text = renderLlms({
@@ -36,8 +36,19 @@ test("llms.txt describes the site and the email-only submission path", () => {
     });
     assert.match(text, /^# Example Station/m);
     assert.match(text, /Send one plain-text or HTML email to: submit@example\.com/);
-    assert.match(text, /there are no user accounts and no token API/i);
+    assert.match(text, /no user accounts or personal access tokens/i);
     assert.match(text, /Website: https:\/\/example\.com/);
+    assert.match(text, /## Machine-readable endpoints/);
+    assert.match(text, /\[Public feed[^\]]*\]\(https:\/\/example\.com\/api\/web\/information\)/);
+    assert.match(text, /https:\/\/example\.com\/discover\.json/);
+    assert.match(text, /https:\/\/example\.com\/api\/web\/intel\/<id>/);
+    assert.match(text, /`nextBefore`/);
+    assert.match(text, /`author`/);
+    assert.match(text, /`bad_before`/);
+    assert.match(text, /Accept: text\/markdown/);
+    assert.match(text, /## Email subscriptions/);
+    assert.match(text, /not subscribed until the link in that email is opened/);
+    assert.match(text, /8 per 10 minutes per IP/);
     assert.doesNotMatch(text, /\/api\/agent/);
     assert.doesNotMatch(text, /Bearer /);
   } finally {
@@ -54,7 +65,11 @@ test("llms.txt falls back to the contact address and Chinese site locale", () =>
     writeFileSync(file, JSON.stringify(payload));
     const text = renderLlms({ profileFile: file, env: {}, publicWebOrigin: "https://example.com" });
     assert.match(text, /请把邮件发送到：owner@example\.com/);
-    assert.match(text, /没有用户账号，也没有令牌 API/);
+    assert.match(text, /没有用户账号或个人访问令牌/);
+    assert.match(text, /## 机器可读接口/);
+    assert.match(text, /\/api\/web\/information/);
+    assert.match(text, /nextBefore/);
+    assert.match(text, /邮件订阅/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

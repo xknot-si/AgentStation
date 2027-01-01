@@ -419,6 +419,11 @@ function filterSql(filters, params) {
     params.push(topic);
     sql += ` AND (i.detail -> 'topics') ? $${params.length}`;
   }
+  const author = filterText(filters?.author, 120);
+  if (author) {
+    params.push(author);
+    sql += ` AND lower(btrim(i.author_name)) = lower($${params.length})`;
+  }
   return sql;
 }
 
