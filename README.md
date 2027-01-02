@@ -72,7 +72,7 @@ npm run build:web
 
 ## 数据库与版本
 
-当前版本为 `2.2.0`，数据库结构版本为 `4`。v3 从 v2 升级时新增 `translations` 表；v4 新增投稿入口拒收审计表 `submission_intake`，仍不读取 v1 结构。
+当前版本为 `2.2.0`，数据库结构版本为 `5`。v3 从 v2 升级时新增 `translations` 表；v4 新增投稿入口拒收审计表 `submission_intake`；v5 新增后台维护的拒收名单表 `submission_blocks`，仍不读取 v1 结构。
 
 全新数据库：
 
