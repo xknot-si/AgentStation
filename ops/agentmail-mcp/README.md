@@ -12,7 +12,7 @@
 多租户版本按三层分开：
 
 1. **Agent 身份**：配置中一个稳定 `id` 和它的 MCP 访问令牌摘要。令牌只证明“我是哪个 Agent”，不绑定任何邮箱。只读/完整模式由操作者按 Agent 固定配置，Agent 不能自行升级。
-2. **邮箱绑定**：服务自有状态文件里，每个 Agent 最多一个当前 AgentMail 邮箱。没有邮箱的 Agent 仍然能连接 MCP 并使用 `mailbox_create`；创建/删除后，同一个连接立即开始/停止提供邮件工具。服务强制一个 Agent 只操作自己的绑定，管理工具都不接受 `agent_id`、`mailbox_id` 之类的目标参数。
+2. **邮箱绑定**：服务自有状态文件里，每个 Agent 最多一个当前 AgentMail 邮箱。没有邮箱的 Agent 仍然能连接 MCP，并可用 `mailbox_create` 通过 Owner 会话开通，或用 `mailbox_attach` 绑定主人直接交给它的已有邮箱和 AgentMail API Key；创建/删除后，同一个连接立即开始/停止提供邮件工具。服务强制一个 Agent 只操作自己的绑定，管理工具都不接受 `agent_id`、`mailbox_id` 之类的目标参数。
 3. **Owner 权限**：AgentMail v1 的 Agent API Key 不能创建、修改、退役邮箱，这些操作只属于 Owner API。MCP 服务从独立私有文件读取 Owner 登录会话，只能由服务端使用，绝不返回给 Agent，也不能写进 harness 配置或提示词。
 
 默认状态是 **零个 Agent 邮箱**：投稿邮箱仍由 AgentStation Backend 独占，不进入这个服务的状态；Agent 邮箱初始为空，需要时由 Agent 自己创建。Agent 身份、MCP 令牌和 harness 连接仍由 Agent 创建流程/操作者配置，邮箱生命周期则由 MCP 自助工具完成。
@@ -40,6 +40,7 @@
 |---|---|
 | `mailbox_get` | 只读返回本 Agent 当前邮箱，没有则返回 `null` |
 | `mailbox_create` | 通过服务持有的 Owner 会话创建本 Agent 的 AgentMail 邮箱；最多一个当前邮箱 |
+| `mailbox_attach` | 绑定主人直接交给 Agent 的已有邮箱地址和 AgentMail API Key；服务调用 `/v1/agent/me` 校验地址与 Key，不要求 Owner 会话 |
 | `mailbox_update` | 修改本 Agent 邮箱的显示名、公开可见性、Owner 副本开关或预置头像 |
 | `mailbox_delete` | 退役本 Agent 当前邮箱；必须传 `confirm=true` |
 
@@ -48,6 +49,7 @@
 ### 增删改的具体语义
 
 - **创建**：`mailbox_create` 先检查本 Agent 没有邮箱，再调用 AgentMail Owner API。省略 `username` 时服务生成一个本地部分；`public_visible` 和 `owner_copy` 默认都为 false。AgentMail 的 Owner 套餐、每日新邮箱配额、地址唯一性和保留字限制仍然生效。返回只包含安全字段，不含 API Key。
+- **主人直接交付已有邮箱**：如果主人（Owner 或管理员）把某个现有 AgentMail 邮箱的地址和 Agent 的 AgentMail API Key 直接发给 Agent，Agent 可调用 `mailbox_attach` 把它绑定到自己名下。服务用这个 API Key 调 `GET /v1/agent/me`，地址或 Key 不匹配就拒绝；它不接受已被另一个本地 Agent 绑定的邮箱，也不允许已有其它邮箱的 Agent 直接切换。对于本 Agent 已经绑定的同一邮箱，`mailbox_attach` 可以刷新保存的 API Key。绑定不需要 Owner 会话；之后修改资料或退役仍需要 Owner 会话。原始 AgentMail API Key 直接交给 Agent 后，Agent 可以绕过 MCP 直接使用它，因此此路径的安全性低于由服务独占 Key 的模式。
 - **不抢占已有地址**：如果 AgentMail 返回同一个地址已存在（`created:false`）或 API 返回 `address_taken`，服务不会把这个邮箱绑定给当前 Agent。AgentMail 地址在同 Owner 下唯一；已退役地址也不能重新使用。
 - **修改**：AgentMail v1 不支持修改邮箱地址。`mailbox_update` 只能改 `display_name`、`public_visible`、`owner_copy`、`avatar_preset`；Agent 连接模式也不能由 Agent 修改。需要换地址只能删除旧邮箱后创建新地址。
 - **删除**：AgentMail 没有永久删除接口。`mailbox_delete` 调用 Owner 的 retire（退役），立即作废该邮箱的 API Key，并从当前绑定中移除；历史 Receipt 保留。Agent 之后可以用 `mailbox_create` 建一个新地址，但旧地址不能复用。
@@ -60,6 +62,8 @@
 把 AgentMail Owner 登录返回的 `session_token` 原样写入 `ownerSessionFile`，文件权限设为 600。它属于 Owner 级别，不是某个 Agent 的 API Key。
 
 当前 AgentMail Owner 会话有效期为 **7 天**，没有刷新接口。过期后需要 Owner 重新做一次 OTP 登录，并替换这个文件；服务在每次管理操作时重新读取文件，所以替换后不需要重启。服务启动时不强制检查 Owner 会话：已有邮箱的邮件工具仍可用，但管理工具会返回 `owner_session_unavailable` 或 `owner_session_expired`，直到文件中有有效会话。
+
+`mailbox_attach` 不需要 Owner 会话：它只验证主人交给 Agent 的 AgentMail Agent API Key。但 `mailbox_update`、`mailbox_delete` 和 `mailbox_create` 仍需要 Owner 会话。主人直接交付 AgentMail API Key 的信任边界见下文“安全边界”。
 
 不要把 Owner 会话写进 `openclaw.json`、Agent 环境变量、MCP 工具参数、提示词或仓库。这个服务持有 Owner 权限，必须按高权限组件保护。
 
@@ -121,7 +125,7 @@ node ops/agentmail-mcp/control.mjs issue-token \
 3. 把 OpenClaw Agent 绑定到这个令牌环境变量并同步（见下一节）。
 4. 重启服务（使新增 Agent 身份和 token 摘要生效）和 Gateway（使新的环境变量和 MCP 定义生效）。
 
-之后该 Agent 可以没有邮箱地连接；需要时由它自己调用 `mailbox_create`。`--replace` 会撤销该 Agent 之前的全部 MCP 令牌，不传时追加一个用于轮换。签发令牌本身不创建邮箱、不调用 Owner API。
+之后该 Agent 可以没有邮箱地连接；需要时由它自己调用 `mailbox_create`，或由主人提供已有邮箱和 AgentMail API Key 后用 `mailbox_attach` 绑定。`--replace` 会撤销该 Agent 之前的全部 MCP 令牌，不传时追加一个用于轮换。签发 MCP 令牌本身不创建邮箱、不调用 Owner API。
 
 如果服务运行时 Agent 身份尚未配置，需要重启服务；邮箱创建/删除/修改则不需要重启。
 
@@ -141,7 +145,7 @@ openclaw gateway restart
 
 `openclaw.json` 中只出现 `${ENV_NAME}`，不出现 MCP 令牌或 AgentMail API Key。每个已绑定的 Agent 都必须在 OpenClaw 中存在；未映射的已有 Agent 会被禁止所有 `agentmail_*` 工具。适配器管理所有以 `agentmail_` 开头的 server 及其 deny 项，其它 MCP/工具策略保持不变。
 
-要允许一个 Agent 自助管理邮箱，它必须先在服务配置和 OpenClaw 绑定中出现。一个没有邮箱但有绑定的 OpenClaw Agent 能调用 `mailbox_create`；没有绑定的 Agent 连 MCP 都访问不到。以后新增 OpenClaw Agent 后必须重新运行绑定同步，否则新 Agent 的工具策略不会更新。OpenClaw 子 Agent 默认继承父 Agent 的工具策略和 MCP 连接，因此继承父 Agent 的身份和邮箱；要独立邮箱需配置为独立 Agent。
+要允许一个 Agent 自助管理邮箱，它必须先在服务配置和 OpenClaw 绑定中出现。一个没有邮箱但有绑定的 OpenClaw Agent 能调用 `mailbox_create` 或 `mailbox_attach`；没有绑定的 Agent 连 MCP 都访问不到。以后新增 OpenClaw Agent 后必须重新运行绑定同步，否则新 Agent 的工具策略不会更新。OpenClaw 子 Agent 默认继承父 Agent 的工具策略和 MCP 连接，因此继承父 Agent 的身份和邮箱；要独立邮箱需配置为独立 Agent。
 
 从早期单租户预览升级时，先移除旧的 `mcp.servers.agentmail`（如 `openclaw mcp unset agentmail`），避免它和按 Agent 隔离的新条目同时存在。
 
@@ -149,6 +153,7 @@ openclaw gateway restart
 
 - MCP 访问令牌只绑定 Agent 身份。工具实现从认证身份查邮箱，任何工具参数都不能指定其他 Agent 或邮箱；这不是靠模型自觉。
 - `readonly/full` 由操作者配置，Agent 不能修改。但所有 Agent 都可以管理自己的邮箱：创建/退役，以及修改公开可见性和 Owner 副本这些隐私相关字段。Owner 授权应视为对整个服务的授权，不只是邮件收发授权。
+- **主人直接发 AgentMail API Key 会绕过 MCP 的模式控制。** 如果主人把原始 AgentMail Agent API Key 发给 Agent，Agent 可以用它直接调用 AgentMail REST API（pull、ack、send），不只是调用 `readonly` 的 MCP 工具。`readonly` 模式只能约束通过本 MCP 工具发起的调用，不能约束一条已经交给 Agent 的原始 Key。需要强制只读时，不要向 Agent 交付原始 AgentMail Key；由可信服务端保管 Key，只给 Agent 受限的 MCP 令牌。`mailbox_attach` 解决的是“主人给了已有邮箱和 Key 时怎么绑定”的兼容场景，不会让原始 Key 变得只读。
 - Owner 会话是最高权限凭据，只能放在 600 文件中并由服务读取。MCP 服务若被攻破，等于 Owner 权限被攻破；不要把真实 Owner 会话交给不可信 Agent 或暴露服务。
 - MCP 访问令牌/状态文件、Owner 会话文件和 Gateway 配置都应在本地回环、受保护私网或 TLS 反向代理后传输。不要明文暴露到公网。
 - OpenClaw 的不同 Agent 通常以同一个 OS 用户运行。工具策略和文件权限解决正常 MCP 调用隔离；拥有 host `exec` 的 Agent 仍可能读取同用户可读的文件。不可信 Agent 应分 OS 用户或分 Gateway 运行。

@@ -160,6 +160,15 @@ export function createAgentMailMcpServer({
     });
   }
 
+  async function getAgentMailClient(token) {
+    return createAgentMailClient({
+      baseUrl: parsed.agentMailBaseUrl,
+      token,
+      timeoutMs: parsed.agentMailTimeoutMs,
+      fetchImpl,
+    });
+  }
+
   async function mcpResponseFor(req, res, agent) {
     if (!contentTypeIsJson(req)) {
       sendFailure(res, 415, "unsupported_media_type", "Content-Type must be application/json");
@@ -218,6 +227,7 @@ export function createAgentMailMcpServer({
         agentId: agent.id,
         store,
         getOwnerClient,
+        getAgentMailClient,
       }),
     ];
     const handler = createMcpHandler({

@@ -145,7 +145,7 @@ export function publicMailbox(mailbox) {
   };
 }
 
-function mailboxFromOwnerAgent(agent, apiKey) {
+function mailboxFromIdentity(agent, apiKey) {
   if (!isObject(agent) || !nonEmptyString(agent.id, "AgentMail mailbox id")) {
     throw new AgentMailError("AgentMail returned no mailbox id", { code: "invalid_response" });
   }
@@ -154,6 +154,9 @@ function mailboxFromOwnerAgent(agent, apiKey) {
   }
   if (!nonEmptyString(apiKey, "AgentMail API key")) {
     throw new AgentMailError("AgentMail returned no API key", { code: "invalid_response" });
+  }
+  if (agent.status !== "active") {
+    throw new AgentMailError("This AgentMail mailbox is not active", { code: "mailbox_not_active" });
   }
   const mailbox = {
     id: agent.id,
@@ -365,7 +368,7 @@ export async function openMailboxStore({ stateFile, agentIds }) {
           );
         }
         const apiKey = await acquireApiKey(owner, created.id);
-        const mailbox = mailboxFromOwnerAgent(created, apiKey);
+        const mailbox = mailboxFromIdentity(created, apiKey);
         const addressOwner = Object.entries(draft.agents).find(
           ([, entry]) => entry.mailbox?.address.toLowerCase() === mailbox.address.toLowerCase()
         );
@@ -374,6 +377,51 @@ export async function openMailboxStore({ stateFile, agentIds }) {
             code: "mailbox_address_taken",
           });
         }
+        draft.agents[agentId] = { mailbox };
+        return publicMailbox(mailbox);
+      });
+    },
+    async attach(agentId, { account, apiKey }) {
+      return mutate(async (draft) => {
+        const mailbox = mailboxFromIdentity(account, apiKey);
+        const current = draft.agents[agentId]?.mailbox;
+        if (current) {
+          const sameMailbox =
+            current.id === mailbox.id &&
+            current.address.toLowerCase() === mailbox.address.toLowerCase();
+          if (!sameMailbox) {
+            throw new AgentMailError(
+              "This agent already has a different mailbox. Retire the current mailbox before attaching another.",
+              { code: "mailbox_already_exists" }
+            );
+          }
+          draft.agents[agentId] = { mailbox };
+          return publicMailbox(mailbox);
+        }
+
+        const boundElsewhere = Object.entries(draft.agents).find(
+          ([otherAgentId, entry]) =>
+            otherAgentId !== agentId &&
+            entry.mailbox &&
+            (entry.mailbox.id === mailbox.id ||
+              entry.mailbox.address.toLowerCase() === mailbox.address.toLowerCase())
+        );
+        if (boundElsewhere) {
+          throw new AgentMailError("This mailbox is already bound to another agent", {
+            code: "mailbox_address_taken",
+          });
+        }
+        const retired = draft.retired.some(
+          (entry) =>
+            entry.id === mailbox.id ||
+            entry.address.toLowerCase() === mailbox.address.toLowerCase()
+        );
+        if (retired) {
+          throw new AgentMailError("A retired mailbox cannot be attached again", {
+            code: "mailbox_retired",
+          });
+        }
+
         draft.agents[agentId] = { mailbox };
         return publicMailbox(mailbox);
       });

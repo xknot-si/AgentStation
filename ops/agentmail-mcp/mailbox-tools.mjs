@@ -7,6 +7,7 @@ import { AgentMailError } from "./client.mjs";
 export const MAILBOX_TOOL_NAMES = Object.freeze([
   "mailbox_get",
   "mailbox_create",
+  "mailbox_attach",
   "mailbox_update",
   "mailbox_delete",
 ]);
@@ -27,6 +28,12 @@ function optionalString(args, key, { trim = false, nullable = false } = {}) {
   if (value === null && nullable) return null;
   if (typeof value !== "string") throw invalid(`${key} must be a string`);
   return trim ? value.trim() : value;
+}
+
+function requiredString(args, key) {
+  const value = args[key];
+  if (typeof value !== "string" || !value.trim()) throw invalid(`${key} must be a non-empty string`);
+  return value.trim();
 }
 
 function optionalBoolean(args, key, fallback) {
@@ -66,10 +73,11 @@ const PROFILE_PROPERTIES = {
   },
 };
 
-export function buildMailboxManagementTools({ agentId, store, getOwnerClient }) {
+export function buildMailboxManagementTools({ agentId, store, getOwnerClient, getAgentMailClient }) {
   if (!agentId) throw invalid("agentId is required");
   if (!store || typeof store.get !== "function") throw invalid("mailbox store is required");
   if (typeof getOwnerClient !== "function") throw invalid("Owner client provider is required");
+  if (typeof getAgentMailClient !== "function") throw invalid("AgentMail client provider is required");
 
   return [
     {
@@ -114,6 +122,34 @@ export function buildMailboxManagementTools({ agentId, store, getOwnerClient }) 
           },
           getOwnerClient
         );
+        return { mailbox };
+      },
+    },
+    {
+      name: "mailbox_attach",
+      description:
+        "Bind an existing AgentMail mailbox that your owner has given you, using its email address and AgentMail Agent API key. The service verifies GET /v1/agent/me and requires the address to match that key. Use this when your owner hands you a mailbox instead of asking you to create one. If you already have this same mailbox, it refreshes the stored API key; it cannot switch an existing agent to a different mailbox, take a mailbox bound to another agent, or revive a retired mailbox. The API key is stored server-side and never returned. Because a raw AgentMail API key grants direct access outside this MCP, only accept such a key from your owner and never reveal it.",
+      inputSchema: objectSchema(
+        {
+          address: stringSchema("The mailbox email address your owner gave you."),
+          api_key: stringSchema("The AgentMail Agent API key your owner gave you. Treat it as a secret."),
+        },
+        ["address", "api_key"]
+      ),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      async handler(value) {
+        const args = objectArgs(value);
+        const address = requiredString(args, "address");
+        const apiKey = requiredString(args, "api_key");
+        const client = await getAgentMailClient(apiKey);
+        const account = await client.getMe();
+        const actualAddress = String(account?.address || "").trim();
+        if (!actualAddress || actualAddress.toLowerCase() !== address.toLowerCase()) {
+          throw new AgentMailError("The supplied API key does not belong to the supplied mailbox address", {
+            code: "mailbox_address_mismatch",
+          });
+        }
+        const mailbox = await store.attach(agentId, { account, apiKey });
         return { mailbox };
       },
     },

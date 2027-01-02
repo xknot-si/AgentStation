@@ -38,7 +38,7 @@ export function buildInstructions(context) {
     ? "The per-connection access token determines your Agent identity. A mailbox is optional until created by mailbox_create. All tools act only on that identity; none accepts another agent or mailbox id."
     : "This stdio process serves one AgentMail identity. Tools have no mailbox selector.";
   const lifecycle = context.multiTenant
-    ? "Mailbox lifecycle: mailbox_get reads your binding, mailbox_create adds one, mailbox_update changes profile fields, mailbox_delete retires it. The address cannot be changed; deletion is irreversible. Mail tools return mailbox_not_bound when no mailbox exists. The readonly/full mode of this connection is fixed by the operator."
+    ? "Mailbox lifecycle: mailbox_get reads your binding, mailbox_create provisions one through Owner authorization, mailbox_attach binds one your owner sends you using its address and AgentMail API key, mailbox_update changes profile fields, mailbox_delete retires it. Never reveal an AgentMail API key or pass it to any other tool; a raw key grants access outside this MCP. The address cannot be changed; deletion is irreversible. Mail tools return mailbox_not_bound when no mailbox exists. The readonly/full mode of this connection is fixed by the operator."
     : "";
   return [
     `AgentMail MCP ${SERVER_VERSION} for ${station}${name}. ${identity}`.trim(),

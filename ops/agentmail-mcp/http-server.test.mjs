@@ -29,7 +29,7 @@ const FULL_ONLY_TOOLS = [
   "set_contact_status",
   "update_contact",
 ];
-const MANAGEMENT_TOOLS = ["mailbox_create", "mailbox_delete", "mailbox_get", "mailbox_update"];
+const MANAGEMENT_TOOLS = ["mailbox_attach", "mailbox_create", "mailbox_delete", "mailbox_get", "mailbox_update"];
 
 function json(res, status, body, headers = {}) {
   res.writeHead(status, { "Content-Type": "application/json", ...headers });
@@ -216,6 +216,25 @@ function configFor({ baseUrl, stateFile, ownerSessionFile }) {
       },
     ],
   };
+}
+
+function seedAgentMailbox(fake, { id, address, apiKey, displayName = "Owner Supplied" }) {
+  const now = "2027-01-02T00:00:00Z";
+  fake.agents.set(id, {
+    id,
+    owner_id: "own_owner_supplied",
+    address,
+    display_name: displayName,
+    status: "active",
+    public_visible: false,
+    owner_copy: false,
+    avatar_url: "/v1/avatars/presets/orbit",
+    avatar_preset: "orbit",
+    created_at: now,
+    updated_at: now,
+    retired_at: null,
+  });
+  fake.keys.set(id, apiKey);
 }
 
 async function setup(t, { ownerSession = OWNER_SESSION, writeOwnerSession = true, createFileMode = 0o600 } = {}) {
@@ -408,6 +427,97 @@ test("an Agent can create, update, and retire only its own mailbox without chang
   assert.equal((await initialize(port, ALPHA_TOKEN)).json.result.protocolVersion, "2025-06-18");
 });
 
+test("an Agent can bind an existing mailbox and key handed over by its owner", async (t) => {
+  const { fake, port, stateFile } = await setup(t, { writeOwnerSession: false });
+  const supplied = {
+    id: "agt_owner_given",
+    address: "owner-given@example.test",
+    apiKey: "owner-given-agent-key",
+    displayName: "Owner Given",
+  };
+  seedAgentMailbox(fake, supplied);
+
+  const initialized = await initialize(port, ALPHA_TOKEN);
+  assert.match(initialized.json.result.instructions, /mailbox_attach/);
+  const listed = await rpc(port, ALPHA_TOKEN, "tools/list", {});
+  const attachTool = listed.json.result.tools.find((tool) => tool.name === "mailbox_attach");
+  assert.deepEqual(attachTool.inputSchema.required, ["address", "api_key"]);
+  assert.equal("agent_id" in attachTool.inputSchema.properties, false);
+
+  const wrongKey = await callTool(port, ALPHA_TOKEN, "mailbox_attach", {
+    address: supplied.address,
+    api_key: "not-the-right-key",
+  });
+  assert.equal(wrongKey.json.result.isError, true);
+  assert.equal(wrongKey.text.includes("not-the-right-key"), false);
+  assert.equal(JSON.parse(await readFile(stateFile, "utf8")).agents.alpha, undefined);
+
+  const wrongAddress = await callTool(port, ALPHA_TOKEN, "mailbox_attach", {
+    address: "wrong@example.test",
+    api_key: supplied.apiKey,
+  });
+  assert.equal(wrongAddress.json.result.isError, true);
+  assert.equal(wrongAddress.json.result.structuredContent.error.code, "mailbox_address_mismatch");
+  assert.equal(wrongAddress.text.includes(supplied.apiKey), false);
+
+  const attached = await callTool(port, ALPHA_TOKEN, "mailbox_attach", {
+    address: supplied.address,
+    api_key: supplied.apiKey,
+  });
+  assert.equal(attached.json.result.isError, undefined);
+  assert.equal(attached.json.result.structuredContent.mailbox.address, supplied.address);
+  assert.equal(attached.json.result.structuredContent.mailbox.id, supplied.id);
+  assert.equal(attached.text.includes(supplied.apiKey), false);
+  assert.equal(fake.requests.some((item) => item.path.startsWith("/v1/owner/")), false);
+  assert.equal(attached.json.result.structuredContent.mailbox.owner_copy, false);
+
+  const status = await callTool(port, ALPHA_TOKEN, "status");
+  assert.equal(status.json.result.structuredContent.account.address, supplied.address);
+  const receipts = await callTool(port, ALPHA_TOKEN, "list_receipts");
+  assert.equal(receipts.json.result.isError, undefined);
+  assert.deepEqual(receipts.json.result.structuredContent.items, [{ id: "rec_preview" }]);
+
+  const state = JSON.parse(await readFile(stateFile, "utf8"));
+  assert.equal(state.agents.alpha.mailbox.id, supplied.id);
+  assert.equal(state.agents.alpha.mailbox.api_key, supplied.apiKey);
+
+  const updateWithoutOwner = await callTool(port, ALPHA_TOKEN, "mailbox_update", { display_name: "Changed" });
+  assert.equal(updateWithoutOwner.json.result.isError, true);
+  assert.equal(updateWithoutOwner.json.result.structuredContent.error.code, "owner_session_unavailable");
+
+  const betaTriesSame = await callTool(port, BETA_TOKEN, "mailbox_attach", {
+    address: supplied.address,
+    api_key: supplied.apiKey,
+  });
+  assert.equal(betaTriesSame.json.result.isError, true);
+  assert.equal(betaTriesSame.json.result.structuredContent.error.code, "mailbox_address_taken");
+  assert.equal((await callTool(port, ALPHA_TOKEN, "mailbox_get")).json.result.structuredContent.mailbox.id, supplied.id);
+
+  const secondSupplied = {
+    id: "agt_owner_given_2",
+    address: "owner-given-two@example.test",
+    apiKey: "owner-given-agent-key-two",
+  };
+  seedAgentMailbox(fake, secondSupplied);
+  const switchRefused = await callTool(port, ALPHA_TOKEN, "mailbox_attach", {
+    address: secondSupplied.address,
+    api_key: secondSupplied.apiKey,
+  });
+  assert.equal(switchRefused.json.result.isError, true);
+  assert.equal(switchRefused.json.result.structuredContent.error.code, "mailbox_already_exists");
+  assert.equal((await callTool(port, ALPHA_TOKEN, "mailbox_get")).json.result.structuredContent.mailbox.id, supplied.id);
+
+  fake.keys.set(supplied.id, "rotated-owner-supplied-key");
+  const refreshed = await callTool(port, ALPHA_TOKEN, "mailbox_attach", {
+    address: supplied.address,
+    api_key: "rotated-owner-supplied-key",
+  });
+  assert.equal(refreshed.json.result.isError, undefined);
+  const refreshedState = JSON.parse(await readFile(stateFile, "utf8"));
+  assert.equal(refreshedState.agents.alpha.mailbox.api_key, "rotated-owner-supplied-key");
+  assert.equal((await callTool(port, ALPHA_TOKEN, "status")).json.result.structuredContent.account.address, supplied.address);
+});
+
 test("Owner authorization failures are explicit and a refreshed session file works without restart", async (t) => {
   const { fake, ownerSessionFile, stateFile, port } = await setup(t, { writeOwnerSession: false });
 
@@ -504,7 +614,7 @@ test("HTTP transport still rejects bad requests and supports notifications and b
   });
   assert.equal(batch.status, 200);
   assert.equal(batch.json[0].result.protocolVersion, "2025-06-18");
-  assert.equal(batch.json[1].result.tools.length, 11);
+  assert.equal(batch.json[1].result.tools.length, 12);
 
   const badOrigin = await request(port, "/mcp", {
     token: ALPHA_TOKEN,
