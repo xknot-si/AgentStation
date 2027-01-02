@@ -515,6 +515,7 @@ test("a non-compliant email is acknowledged, audited and answered with the fixed
     assert.equal(marked, 1);
     assert.equal(guides.length, 1);
     assert.equal(guides[0].message, message);
+    assert.equal(guides[0].reason, "missing_subject");
     const insert = queries.find((query) => query.sql.includes("INSERT INTO submission_intake"));
     assert.equal(insert.params[5], "missing_subject");
     assert.equal(insert.params[6], "pending");
@@ -585,7 +586,7 @@ test("the fixed guide is not sent again inside the sender cooldown window", asyn
   }
 });
 
-test("a sender over the hourly limit is dropped without an editor call or a guide reply", async () => {
+test("a sender over the hourly limit gets a clear feedback reply and no editor call", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "knot-email-"));
   const queries = [];
   let guideCalls = 0;
@@ -598,7 +599,10 @@ test("a sender over the hourly limit is dropped without an editor call or a guid
       if (sql.includes("AS sender_hour")) {
         return { rows: [{ sender_hour: 5, sender_day: 5, global_hour: 5 }] };
       }
+      if (sql.includes("AS guide_hour")) return { rows: [{ guide_hour: 0 }] };
+      if (sql.includes("FROM submission_intake") && sql.includes("guide_status IN")) return { rows: [] };
       if (sql.includes("INSERT INTO submission_intake")) return { rows: [{ id: "audit-3" }] };
+      if (sql.includes("UPDATE submission_intake")) return { rowCount: 1 };
       throw new Error(`unexpected query: ${sql}`);
     },
   };
@@ -642,14 +646,16 @@ test("a sender over the hourly limit is dropped without an editor call or a guid
       },
     });
     assert.equal(result.rejected, 1);
-    assert.equal(result.guideSent, 0);
-    assert.equal(guideCalls, 0);
+    assert.equal(result.guideSent, 1);
+    assert.equal(guideCalls, 1);
     assert.equal(postCalls, 0);
     assert.equal(marked, 1);
     const insert = queries.find((query) => query.sql.includes("INSERT INTO submission_intake"));
     assert.equal(insert.params[5], "sender_hourly_limit");
-    assert.equal(insert.params[6], "skipped");
-    assert.ok(!queries.some((query) => /INSERT INTO email_submissions|UPDATE submission_intake/.test(query.sql)));
+    assert.equal(insert.params[6], "pending");
+    const update = queries.find((query) => query.sql.includes("UPDATE submission_intake"));
+    assert.deepEqual(update.params, ["audit-3", "sent"]);
+    assert.ok(!queries.some((query) => query.sql.includes("INSERT INTO email_submissions")));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

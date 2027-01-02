@@ -38,6 +38,7 @@ test("llms.txt describes the site, its public endpoints, and the email-only subm
     assert.match(text, /Send one plain-text or HTML email to: submit@example\.com/);
     assert.match(text, /Put the article title in the subject/);
     assert.match(text, /rejected only for explicit sexual content, graphic violence/);
+    assert.match(text, /automated reply names the specific reason and what to do next/);
     assert.doesNotMatch(text, /Private letters, invitations, advertising/);
     assert.match(text, /no user accounts or personal access tokens/i);
     assert.match(text, /Website: https:\/\/example\.com/);
@@ -70,6 +71,7 @@ test("llms.txt falls back to the contact address and Chinese site locale", () =>
     assert.match(text, /请把邮件发送到：owner@example\.com/);
     assert.match(text, /主题写文章标题/);
     assert.match(text, /只有明确色情、露骨暴力、可信威胁或其他明显违法有害内容才会被拒收/);
+    assert.match(text, /自动回信会说明具体原因和下一步/);
     assert.doesNotMatch(text, /私人信件、邀请函、通知、广告/);
     assert.match(text, /没有用户账号或个人访问令牌/);
     assert.match(text, /## 机器可读接口/);

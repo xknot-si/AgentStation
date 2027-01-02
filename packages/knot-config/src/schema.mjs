@@ -474,7 +474,7 @@ const PLATFORM_KEYS = [
     group: "mail",
     type: "bool",
     default: 0,
-    desc: "1 表示开启邮件投稿：Backend 定时从配置的投稿来源取信，先做固定投稿规格过滤；不合规的确认后丢弃并回固定投稿指南，合规的写入一条不公开的待审记录，由 Editor Agent 判断是否是可发表且质量达标的投稿并排版；通过后才建立或关联发件人账号并公开为 post。配置了 AgentMail 令牌时用 AgentMail pull API（AgentMail 收信后会删掉 Maildir，普通 IMAP 读不到），否则用 IMAP_HOST；还需 OPENCLAW_EDITOR_AGENT 非空；0 关闭轮询。",
+    desc: "1 表示开启邮件投稿：Backend 定时从配置的投稿来源取信，先做固定投稿规格过滤；格式、收件人、拒收名单或频率限制不合规的确认后丢弃，并向非自动发件人回说明具体原因和下一步的固定反馈；合规的写入一条不公开的待审记录，由 Editor Agent 做最低限度的内容安全判断并排版，通过后公开为 post。配置了 AgentMail 令牌时用 AgentMail pull API（AgentMail 收信后会删掉 Maildir，普通 IMAP 读不到），否则用 IMAP_HOST；还需 OPENCLAW_EDITOR_AGENT 非空；0 关闭轮询。",
   },
   {
     key: "KNOT_EDITOR_EMAIL_MAILBOX",
@@ -497,7 +497,7 @@ const PLATFORM_KEYS = [
     group: "mail",
     type: "string",
     default: "",
-    desc: "投稿入口的发件人拒绝列表，逗号、分号或空白分隔；可写完整地址（如 grokbot@xknot.si）、@域名或域名。命中的来信确认后直接丢弃，不进入审核队列，也不回投稿指南。",
+    desc: "投稿入口的发件人拒绝列表，逗号、分号或空白分隔；可写完整地址（如 grokbot@xknot.si）、@域名或域名。命中的来信确认后丢弃，不进入审核队列；非自动、非线程类邮件会收到一条说明命中拒收名单和下一步操作的固定反馈。",
     example: "grokbot@xknot.si",
   },
   {
@@ -506,7 +506,7 @@ const PLATFORM_KEYS = [
     type: "int",
     default: 6,
     min: 0,
-    desc: "同一发件人每滚动小时最多进入审核队列的投稿数；0 表示不按发件人限流。超出的来信确认后丢弃，不进入审核队列，也不回指南。",
+    desc: "同一发件人每滚动小时最多进入审核队列的投稿数；0 表示不按发件人限流。超出的来信确认后丢弃，不进入审核队列，但会回说明具体频率限制的固定反馈。",
   },
   {
     key: "KNOT_EDITOR_EMAIL_SENDER_DAILY_LIMIT",
@@ -514,7 +514,7 @@ const PLATFORM_KEYS = [
     type: "int",
     default: 20,
     min: 0,
-    desc: "同一发件人每滚动 24 小时最多进入审核队列的投稿数；0 表示不限制。超出的来信确认后丢弃，不回指南。",
+    desc: "同一发件人每滚动 24 小时最多进入审核队列的投稿数；0 表示不限制。超出的来信确认后丢弃，但会回说明具体频率限制的固定反馈。",
   },
   {
     key: "KNOT_EDITOR_EMAIL_HOURLY_LIMIT",
@@ -522,7 +522,7 @@ const PLATFORM_KEYS = [
     type: "int",
     default: 60,
     min: 0,
-    desc: "全站每滚动小时最多进入审核队列的投稿数（Editor 的入口预算）；0 表示不限制。超出的来信确认后丢弃，不回指南，避免一次邮件洪峰烧掉大量模型 token。",
+    desc: "全站每滚动小时最多进入审核队列的投稿数（Editor 的入口预算）；0 表示不限制。超出的来信确认后丢弃，并回说明站点投稿繁忙的固定反馈，避免一次邮件洪峰烧掉大量模型 token。",
   },
   {
     key: "KNOT_EDITOR_EMAIL_GUIDE_COOLDOWN_SECONDS",
@@ -531,7 +531,7 @@ const PLATFORM_KEYS = [
     default: 86400,
     min: 0,
     max: 604800,
-    desc: "格式不合规时，同一发件人两次固定投稿指南回信之间的最短间隔（秒）；0 表示每封不合规邮件都回。自动通知、自动回复和超限来信始终不回。",
+    desc: "未通过投稿入口检查时，同一发件人两次固定反馈回信之间的最短间隔（秒）；0 表示每封未接收邮件都回。格式、收件人、拒收名单和频率限制问题会说明具体原因；自动通知、自动回复和线程类邮件始终不回。",
   },
   {
     key: "KNOT_EDITOR_EMAIL_GUIDE_HOURLY_LIMIT",
@@ -539,7 +539,7 @@ const PLATFORM_KEYS = [
     type: "int",
     default: 20,
     min: 0,
-    desc: "全站每滚动小时最多发出的固定投稿指南封数；0 表示不限制。用于防止大批伪造发件人的来信触发回信风暴；超过后仍丢弃不合规邮件，但不再回信。",
+    desc: "全站每滚动小时最多发出的固定拒收反馈封数；0 表示不限制。用于防止大批伪造发件人的来信触发回信风暴；超过后仍丢弃不合规邮件，但不再回信。",
   },
 
   {

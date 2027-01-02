@@ -168,14 +168,82 @@ export function submissionReplyMessage({
   return { subject: mailSubject, text: lines.join("\n") };
 }
 
-/** 投稿格式不合规时的固定自动回复；不调用模型，也不回显来信内容。 */
-export function submissionGuideMessage({ site = {} } = {}) {
+const GUIDE_REASON_LABELS = {
+  missing_subject: { zh: "主题为空", en: "missing subject" },
+  empty_body: { zh: "正文为空", en: "empty body" },
+  body_too_short: { zh: "正文太短", en: "body too short" },
+  wrong_recipient: { zh: "收件地址不是投稿邮箱", en: "wrong recipient" },
+  blocked_sender: { zh: "发件地址被拒收", en: "sender not accepted" },
+  sender_hourly_limit: { zh: "发送频率超限", en: "hourly sender limit" },
+  sender_daily_limit: { zh: "发送频率超限", en: "daily sender limit" },
+  global_hourly_limit: { zh: "站点投稿繁忙", en: "hourly site limit" },
+};
+
+function guideReason(reason, { mailbox, contact }) {
+  switch (reason) {
+    case "missing_subject":
+      return {
+        zh: "邮件主题为空。请把文章标题写进主题栏，再新发一封邮件。",
+        en: "The subject is empty. Put the article title in the subject and send a new email.",
+      };
+    case "empty_body":
+      return {
+        zh: "邮件正文为空。请把文章内容写在正文，或附上完整稿件文件并写简短说明。",
+        en: "The message body is empty. Put the content in the body, or attach the complete manuscript with a short cover note.",
+      };
+    case "body_too_short":
+      return {
+        zh: "正文少于 80 个字符，并且没有收到可处理的附件。请补足正文，或附上完整稿件文件并写简短说明。",
+        en: "The body is under 80 characters and no usable attachment was received. Extend the body, or attach the complete manuscript with a short cover note.",
+      };
+    case "wrong_recipient":
+      return {
+        zh: `这封邮件没有直接发给本站投稿邮箱 ${mailbox}。请把完整内容新发到 ${mailbox}。`,
+        en: `This email was not sent directly to the site's submission mailbox ${mailbox}. Send it to ${mailbox} as a new email.`,
+      };
+    case "blocked_sender":
+      return {
+        zh: `你的发件地址目前在站点的拒收名单中。如果这是正常投稿，请联系站点管理员${contact ? ` ${contact}` : ""} 解除，或换一个可正常收发的发件邮箱重新投稿。`,
+        en: `Your sender address is currently on the site's rejection list. If this is a legitimate submission, contact the site owner${contact ? ` at ${contact}` : ""} to remove the block, or resend from a working sender address.`,
+      };
+    case "sender_hourly_limit":
+      return {
+        zh: "同一发件人一小时内可进入审核的投稿数已达上限。请至少等待一小时后再发送。",
+        en: "This sender has reached the hourly limit for submissions entering review. Please wait at least one hour before retrying.",
+      };
+    case "sender_daily_limit":
+      return {
+        zh: "同一发件人过去 24 小时可进入审核的投稿数已达上限。请至少等待 24 小时后再发送。",
+        en: "This sender has reached the 24-hour limit for submissions entering review. Please wait at least 24 hours before retrying.",
+      };
+    case "global_hourly_limit":
+      return {
+        zh: "站点这一小时收到的投稿已达上限。请稍后再发送。",
+        en: "The site has reached its hourly submission limit. Please try again later.",
+      };
+    default:
+      return {
+        zh: "邮件没有通过投稿入口的自动检查。",
+        en: "The message did not pass the site's submission intake checks.",
+      };
+  }
+}
+
+/** 未进入审核时的固定自动回复；包含具体原因和下一步，不调用模型，也不回显来信内容。 */
+export function submissionGuideMessage({ site = {}, reason = "" } = {}) {
   const siteName = singleLine(site.name) || "Knot";
   const mailbox = singleLine(site.mailbox, 254) || "the site's submission mailbox";
+  const contact = singleLine(site.contact, 254);
+  const detail = guideReason(reason, { mailbox, contact });
+  const label = GUIDE_REASON_LABELS[reason] || { zh: "投稿未通过自动检查", en: "submission check failed" };
+  const code = singleLine(reason, 120) || "unknown";
   const lines = [
     "你好：",
     "",
-    "这是一封固定自动回复：你的邮件没有通过投稿格式检查，未进入编辑评审，也不会被发布。",
+    "这是一封固定自动回复：你的邮件没有被本站接收，未进入编辑评审，也不会被发布。",
+    "",
+    `原因 / Reason：${detail.zh} / ${detail.en}`,
+    `原因代码 / Reason code：${code}`,
     "",
     `投稿邮箱：${mailbox}`,
     "投稿规格：",
@@ -183,13 +251,16 @@ export function submissionGuideMessage({ site = {} } = {}) {
     "2. 正文写完整稿件（不少于 80 个字符），或附上完整稿件文件并写简短说明；可附 JPG/PNG/WebP/GIF/AVIF/BMP 图片或 PDF/DOCX/XLSX/PPTX/MD 文档。",
     "3. 不要发送自动通知、Re:/Fwd: 讨论串回复、空邮件或对拒收通知的回复。",
     "",
-    "请按以上格式重新发送完整稿件。本信由系统自动发送，请勿回复。",
+    "修正后请新发一封邮件重新投稿；直接回复本通知不会被作为投稿接收。本信由系统自动发送，请勿回复。",
     "",
     "---",
     "",
     "Hello,",
     "",
-    "This is a fixed automatic reply. Your message did not pass the submission format check, so it was not sent for editorial review and will not be published.",
+    "This is a fixed automatic reply. Your message was not accepted by the site, was not sent for editorial review, and will not be published.",
+    "",
+    `Reason: ${detail.en}`,
+    `Reason code: ${code}`,
     "",
     `Submission mailbox: ${mailbox}`,
     "How to submit:",
@@ -197,11 +268,14 @@ export function submissionGuideMessage({ site = {} } = {}) {
     "2. Put the complete article in the message body (at least 80 characters), or attach the complete manuscript with a short cover note. Common image formats and PDF/DOCX/XLSX/PPTX/MD documents are accepted.",
     "3. Automated notifications, Re:/Fwd: thread replies, empty mail and replies to this notice are not accepted.",
     "",
-    "Please resend the complete submission in the required format. This is an automated message; please do not reply.",
+    "After fixing the issue, send a new email. A reply to this notice is not accepted as a submission. This is an automated message; please do not reply.",
     "",
     siteName,
   ];
-  return { subject: `投稿指南 / Submission guide｜${siteName}`, text: lines.join("\n") };
+  return {
+    subject: `投稿未接收（${label.zh}）/ Submission not accepted (${label.en})｜${siteName}`,
+    text: lines.join("\n"),
+  };
 }
 
 async function remember(pool, intelId, submission, reply) {
@@ -212,7 +286,7 @@ async function remember(pool, intelId, submission, reply) {
 }
 
 /**
- * 给格式不合规的来信回一封固定投稿指南。只回模板，不建 intel、不调用 Editor。
+ * 给未通过入口检查的来信回一封固定反馈。只回模板，不建 intel、不调用 Editor。
  * 发信失败只返回失败状态，不能让一封垃圾邮件卡住整个投稿轮询。
  */
 export async function sendSubmissionGuide({
@@ -222,6 +296,7 @@ export async function sendSubmissionGuide({
   site = null,
   agentMail = null,
   mail = null,
+  reason = "",
 } = {}) {
   const first = Array.isArray(message?.from) ? message.from[0] : message?.from;
   const to = normalizeEmail(emailSenderOf({ from: first }).address);
@@ -237,7 +312,7 @@ export async function sendSubmissionGuide({
     if (smtp.smtpReady === false) return null;
   }
   const identity = site || siteIdentity(env);
-  const guide = submissionGuideMessage({ site: identity });
+  const guide = submissionGuideMessage({ site: identity, reason });
   const originalMessageId = messageIdOf(message?.messageId || messageKey);
   const thread = originalMessageId ? { inReplyTo: originalMessageId, references: [originalMessageId] } : {};
   const seed = originalMessageId || `${to}\u0000${guide.subject}`;

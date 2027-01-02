@@ -4,9 +4,9 @@
 // 做最低限度的内容安全判断。除明确色情、暴力等违法有害内容外都通过；发件人姓名
 // 与地址直接记在记录上，不创建账号。通过后公开并回信，被拒内容从不公开。
 //
-// 入口先做确定性投稿规格过滤（不调用模型）：不合规的确认后丢弃，并回一封固定
-// 投稿指南；合规的才进入待审队列。自动通知、自动回复、讨论串回复、黑名单发件人
-// 和超限来信都直接丢弃，不回指南，避免回信风暴和 Agent token 浪费。
+// 入口先做确定性投稿规格过滤（不调用模型）：不合规的确认后丢弃，并回一封说明
+// 具体原因和下一步的固定反馈；合规的才进入待审队列。自动通知、自动回复、讨论串
+// 回复不回信，避免回信风暴和 Agent token 浪费。
 //
 // 去重靠邮件的 Message-ID（没有时用 uid/发件人/日期/主题/大小的摘要），记在
 // email_submissions。入库瞬时失败最多重试 3 次，读信失败先不 ack；最终成功或
@@ -113,7 +113,7 @@ export function emailSubmissionBody(message) {
 }
 
 // intel.detail.emailSubmission 的形状。发件人名称/地址与主题是 Editor Agent 判断
-// 「这封信是谁写的、在说什么」的上下文，也是通过后建立发件人账号的依据。
+// 「这封信是谁写的、在说什么」的上下文，也是通过后作为文章署名的依据。
 export function emailSubmissionMeta(message, messageKey = "") {
   const first = Array.isArray(message?.from) ? message.from[0] : null;
   return {
@@ -372,8 +372,8 @@ async function submissionRateReason(pool, { sender, limits, current }) {
 }
 
 /**
- * 写一条轻量拒收审计（不存正文和附件），并按策略回固定投稿指南。
- * 同一发件人在冷却窗口内已经收过指南就不再发；自动通知类根本不会走到这里。
+ * 写一条轻量拒收审计（不存正文和附件），并按策略回固定拒收反馈。
+ * 同一发件人在冷却窗口内已经收过反馈就不再发；自动通知类根本不会走到这里。
  */
 async function recordSubmissionRejection(pool, {
   messageKey,
@@ -406,7 +406,7 @@ async function recordSubmissionRejection(pool, {
     } catch (error) {
       // 查不到回执时宁可少回一封，也不冒回信风暴的风险。
       canSendGuide = false;
-      log(`邮件投稿：查询投稿指南回执失败（${codeOf(error)}）`);
+      log(`邮件投稿：查询拒收反馈回执失败（${codeOf(error)}）`);
     }
   }
   if (canSendGuide && guideHourlyLimit > 0) {
@@ -422,7 +422,7 @@ async function recordSubmissionRejection(pool, {
       }
     } catch (error) {
       canSendGuide = false;
-      log(`邮件投稿：查询投稿指南预算失败（${codeOf(error)}）`);
+      log(`邮件投稿：查询拒收反馈预算失败（${codeOf(error)}）`);
     }
   }
   let auditId = null;
@@ -452,7 +452,7 @@ async function recordSubmissionRejection(pool, {
   if (canSendGuide) {
     let outcome = null;
     try {
-      outcome = await sendGuide({ message, messageKey, env });
+      outcome = await sendGuide({ message, messageKey, env, reason });
     } catch (error) {
       outcome = { status: "failed", error: codeOf(error) };
     }
@@ -461,7 +461,7 @@ async function recordSubmissionRejection(pool, {
       guideSent = outcome.status === "sent";
     } else if (outcome?.status === "failed") {
       guideStatus = "failed";
-      log(`邮件投稿：投稿指南回信失败（${String(outcome.error || "mail_failed").slice(0, 120)}）`);
+      log(`邮件投稿：拒收反馈回信失败（${String(outcome.error || "mail_failed").slice(0, 120)}）`);
     } else {
       guideStatus = "skipped";
     }
@@ -469,7 +469,7 @@ async function recordSubmissionRejection(pool, {
       try {
         await pool.query(`UPDATE submission_intake SET guide_status = $2 WHERE id = $1`, [auditId, guideStatus]);
       } catch (error) {
-        log(`邮件投稿：投稿指南状态写入失败（${codeOf(error)}）`);
+        log(`邮件投稿：拒收反馈状态写入失败（${codeOf(error)}）`);
       }
     }
   }
@@ -575,7 +575,7 @@ export async function runEmailSubmissionCycle(
     }
     const rateReason = await submissionRateReason(pool, { sender: verdict.sender, limits: rate, current });
     if (rateReason) {
-      await reject(key, message, { sender: verdict.sender, reason: rateReason, replyEligible: false });
+      await reject(key, message, { sender: verdict.sender, reason: rateReason, replyEligible: true });
       await markSeen(summary.uid);
       continue;
     }

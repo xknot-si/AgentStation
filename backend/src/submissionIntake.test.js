@@ -81,6 +81,11 @@ test("automated senders, headers and replies are dropped without a guide reply",
   assert.equal(classify(mail({ subject: "Re: 投稿｜《测试》" })).reason, "reply_message");
   assert.equal(classify(mail({ inReplyTo: "<previous@example.com>" })).reason, "reply_message");
   assert.equal(classify(mail({ subject: "Re: 投稿｜《测试》" })).replyEligible, false);
+  const blockedAutomated = classify(mail({ from: [{ address: "no-reply@example.com" }] }), {
+    blockedSenders: ["no-reply@example.com"],
+  });
+  assert.equal(blockedAutomated.reason, "automated_sender");
+  assert.equal(blockedAutomated.replyEligible, false);
 });
 
 test("format problems are rejected and eligible for the fixed guide reply", () => {
@@ -106,7 +111,7 @@ test("the recipient must include the station submission mailbox", () => {
   const result = classify(mail({ to: [{ address: "someone@example.com" }] }));
   assert.deepEqual(
     { reason: result.reason, replyEligible: result.replyEligible },
-    { reason: "wrong_recipient", replyEligible: false }
+    { reason: "wrong_recipient", replyEligible: true }
   );
   assert.equal(classify(mail({ to: [{ address: ADDRESS }, { address: "other@example.com" }] })).accepted, true);
 });
@@ -118,6 +123,12 @@ test("blocked senders support exact addresses and domains", () => {
   assert.equal(senderBlocked("other@spam.example", entries), true);
   assert.equal(senderBlocked("agent@sub.example.org", entries), true);
   assert.equal(senderBlocked("writer@example.com", entries), false);
+});
+
+test("a blocked human sender is told why, while automated blocked mail stays silent", () => {
+  const result = classify(mail(), { blockedSenders: ["writer@example.com"] });
+  assert.equal(result.reason, "blocked_sender");
+  assert.equal(result.replyEligible, true);
 });
 
 test("missing sender addresses are rejected without a guide reply", () => {

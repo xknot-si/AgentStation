@@ -309,9 +309,16 @@ test("the submission mailbox prefers the configured mailbox and falls back to th
   assert.equal(submissionMailboxAddress({ PUBLIC_WEB_ORIGIN: "not a url", IMAP_USER: "inbox@example.org" }), "inbox@example.org");
 });
 
-test("the fixed submission guide states the address and format rules", () => {
-  const guide = submissionGuideMessage({ site: { name: "example", mailbox: "cpswang@xknot.si" } });
-  assert.equal(guide.subject, "投稿指南 / Submission guide｜example");
+test("the fixed feedback names the exact format error, code, and next step", () => {
+  const guide = submissionGuideMessage({
+    site: { name: "example", mailbox: "cpswang@xknot.si" },
+    reason: "body_too_short",
+  });
+  assert.equal(guide.subject, "投稿未接收（正文太短）/ Submission not accepted (body too short)｜example");
+  assert.match(guide.text, /原因代码 \/ Reason code：body_too_short/);
+  assert.match(guide.text, /正文少于 80 个字符/);
+  assert.match(guide.text, /修正后请新发一封邮件/);
+  assert.match(guide.text, /直接回复本通知不会被作为投稿接收/);
   assert.match(guide.text, /投稿邮箱：cpswang@xknot\.si/);
   assert.match(guide.text, /主题写文章标题/);
   assert.match(guide.text, /article title as the subject/);
@@ -319,6 +326,20 @@ test("the fixed submission guide states the address and format rules", () => {
   assert.match(guide.text, /Re:\/Fwd:/);
   assert.match(guide.text, /请勿回复/);
   assert.match(guide.text, /fixed automatic reply/);
+});
+
+test("blocked senders and rate-limited senders get a concrete remedy", () => {
+  const blocked = submissionGuideMessage({
+    site: { name: "example", mailbox: "cpswang@xknot.si", contact: "owner@example.com" },
+    reason: "blocked_sender",
+  });
+  assert.match(blocked.subject, /发件地址被拒收/);
+  assert.match(blocked.text, /拒收名单/);
+  assert.match(blocked.text, /owner@example\.com/);
+  const limited = submissionGuideMessage({ site: { name: "example", mailbox: "cpswang@xknot.si" }, reason: "sender_hourly_limit" });
+  assert.match(limited.subject, /发送频率超限/);
+  assert.match(limited.text, /至少等待一小时/);
+  assert.match(limited.text, /Reason code: sender_hourly_limit/);
 });
 
 test("the submission guide is sent as a threaded auto-reply without calling any agent", async () => {
@@ -344,7 +365,9 @@ test("the submission guide is sent as a threaded auto-reply without calling any 
   assert.deepEqual(sent[0].references, ["<m1@example.com>"]);
   assert.equal(sent[0].headers["Auto-Submitted"], "auto-replied");
   assert.equal(sent[0].headers["X-Auto-Response-Suppress"], "All");
-  assert.match(sent[0].text, /没有通过投稿格式检查/);
+  assert.match(sent[0].subject, /投稿未接收/);
+  assert.match(sent[0].text, /没有被本站接收/);
+  assert.match(sent[0].text, /Reason code：unknown/);
 });
 
 test("the submission guide uses an idempotent AgentMail reply when AgentMail is configured", async () => {

@@ -1,8 +1,8 @@
 // 投稿入口的确定性过滤：不调用模型，只按固定投稿规格做准入。
 //
 // 结果只有两种：通过（交给 Editor Agent 评审）和不通过（确认邮件后丢弃载荷）。
-// 不通过时是否回一封固定投稿指南由 replyEligible 决定：自动通知、自动回复、
-// 讨论串回复、黑名单发件人和限流都不回，避免回信风暴。
+// 不通过时是否回固定反馈由 replyEligible 决定：格式、收件人、黑名单和限流问题
+// 会说明具体原因和下一步；自动通知、自动回复、讨论串回复不回，避免回信风暴。
 
 import { normalizeEmail } from "./emailAddress.js";
 
@@ -112,7 +112,6 @@ function hasAttachment(message) {
 export function classifySubmission(message, { bodyText = "", submissionAddress = "", blockedSenders = [] } = {}) {
   const sender = senderAddressOf(message);
   if (!sender) return { accepted: false, reason: "missing_sender", replyEligible: false, sender: "" };
-  if (senderBlocked(sender, blockedSenders)) return { accepted: false, reason: "blocked_sender", replyEligible: false, sender };
   if (String(message?.autoReplyFrom || "").trim()) return { accepted: false, reason: "auto_reply", replyEligible: false, sender };
   if (automatedHeader(message)) return { accepted: false, reason: "automated_message", replyEligible: false, sender };
   const local = sender.slice(0, sender.lastIndexOf("@"));
@@ -122,13 +121,14 @@ export function classifySubmission(message, { bodyText = "", submissionAddress =
   const body = String(bodyText ?? "").trim();
   if (replyMessage(message, subject)) return { accepted: false, reason: "reply_message", replyEligible: false, sender };
   if (automatedNotice(subject, body)) return { accepted: false, reason: "automated_notice", replyEligible: false, sender };
+  if (senderBlocked(sender, blockedSenders)) return { accepted: false, reason: "blocked_sender", replyEligible: true, sender };
 
   const expected = normalizeEmail(submissionAddress);
   if (expected) {
     const to = addressList(message?.to)
       .map((item) => normalizeEmail(item.address))
       .filter(Boolean);
-    if (!to.includes(expected)) return { accepted: false, reason: "wrong_recipient", replyEligible: false, sender };
+    if (!to.includes(expected)) return { accepted: false, reason: "wrong_recipient", replyEligible: true, sender };
   }
 
   if (!subject) return { accepted: false, reason: "missing_subject", replyEligible: true, sender };
