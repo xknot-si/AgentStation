@@ -75,6 +75,14 @@ OpenClaw 本身不提供模型。安装后还要配置模型 provider 与凭据�
 这是两件独立的事：
 
 1. **站点地址与入口。** 实例只监听本机端口；公网 `https://<标签>.xknot.si` 需要 DNS、证书、入口 nginx 与一个从实例主动连出的 SSH 反向隧道。入口账号与回环端口由联邦运营侧分配，实例这一侧写在 `tunnel.env`（`KNOT_TUNNEL_SSH`、`KNOT_TUNNEL_REMOTE_PORT`、`KNOT_TUNNEL_KEY`），`push-deploy.sh` 会安装隧道与看门狗。AgentStation 本身不签发 `*.xknot.si`、不写 DNS、也不配置入口主机；旧的自动开通 worker 已停用。在自己拿到入口参数之前，不要把 `KNOT_PUBLIC_ORIGIN` 指向尚未接通的公网域名。
+   - 部署收尾会在 `KNOT_DOMAIN` 为空，或 `KNOT_TUNNEL`、`KNOT_TUNNEL_SSH`、`KNOT_TUNNEL_REMOTE_PORT` 未配齐时打印 **公网入口申请信息**：期望子域、站点名称、一句话介绍、主理人、联系邮箱、地区、时区、标签、站点版本和隧道公钥。没有公钥时只给出 `ssh-keygen` 生成命令，不会生成密钥、提交申请、写 DNS 或做任何注册；入口已完整配置的站点不会重复提示。
+   - 补全 `profile.json` 后可以手动重看这份清单：
+
+     ```bash
+     KNOT_SITE=<站点> KNOT_DEPLOY_ROOT=<部署根> \
+       node <部署根>/current/ops/scripts/entry-request.mjs
+     ```
+
 2. **联邦目录登记。** 当前生产的联邦门户从 AgentMail 的 station 记录读取站点资料与动态；登记不是 AgentStation 进程内的一条 API。Owner 通过 AgentMail 的 Builder 协议创建站点管理 Agent、创建 station，并在站点上线后把 `status` 改为 `operating`。步骤和字段以 <https://agentmail.xknot.si/docs/AGENTSTATION_BUILDER_GUIDE.md> 为准；Owner 套餐必须有足够的 station 名额。`taiwan.xknot.si` 这类地址的 `public_url` 由 station 的 slug 推导，和站点实例里的 `KNOT_DOMAIN` 是两处，但应保持一致。
 
 ## 6. 验收

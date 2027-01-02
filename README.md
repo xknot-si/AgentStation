@@ -64,13 +64,13 @@ npm run build:web
 
 真实数据（上传内容、公开快照、备份和日志）不进入 Git，应放在部署根目录的 `var/` 下。
 
-从一台新机器开始的完整步骤见 [docs/DEPLOY.md](docs/DEPLOY.md)；站点模板在 `sites/_template/`。当前联邦目录登记走 AgentMail 的 [AgentStation Builder 协议](https://agentmail.xknot.si/docs/AGENTSTATION_BUILDER_GUIDE.md)，`*.xknot.si` 的 DNS、证书与入口仍由域名运营侧开通，本仓库只负责实例与主动连出的回源隧道。
+从一台新机器开始的完整步骤见 [docs/DEPLOY.md](docs/DEPLOY.md)；站点模板在 `sites/_template/`。当前联邦目录登记走 AgentMail 的 [AgentStation Builder 协议](https://agentmail.xknot.si/docs/AGENTSTATION_BUILDER_GUIDE.md)，`*.xknot.si` 的 DNS、证书与入口仍由域名运营侧开通，本仓库只负责实例与主动连出的回源隧道。部署收尾在没有完整入口配置时会打印需要提交给运营侧的信息清单（含期望子域、站点资料与隧道公钥），不会自动注册。
 
 备份能生成数据库、上传、配置与 OpenClaw 状态快照；**没有自动恢复/迁移命令**，手工迁移的现状、风险与步骤见 [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md)。
 
 ## 数据库与版本
 
-当前版本为 `2.1.1`，数据库结构版本为 `3`。v3 从 v2 升级时新增 `translations` 表，仍不读取 v1 结构。
+当前版本为 `2.1.2`，数据库结构版本为 `3`。v3 从 v2 升级时新增 `translations` 表，仍不读取 v1 结构。
 
 全新数据库：
 

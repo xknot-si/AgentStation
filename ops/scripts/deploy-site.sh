@@ -821,3 +821,13 @@ echo "    本机 http://127.0.0.1:$KNOT_PORT"
 if [[ -n "$PREV_TARGET" ]]; then
   echo "    回滚 $KNOT_DEPLOY_ROOT/current/ops/scripts/rollback.sh --site $KNOT_SITE"
 fi
+
+# ---- 11. 公网入口申请信息（人工办理）----
+# *.xknot.si 的入口由平台运营侧开通；部署只负责把需要提交的信息打出来，不发请求、
+# 不写 DNS、不自动注册。入口已完整配置的站点不重复提示。
+if [[ -z "${KNOT_DOMAIN:-}" ]] || ! knot_enabled KNOT_TUNNEL ||
+  [[ -z "${KNOT_TUNNEL_SSH:-}" || -z "${KNOT_TUNNEL_REMOTE_PORT:-}" ]]; then
+  "$KNOT_NODE_BIN" "$KNOT_APP_DIR/ops/scripts/entry-request.mjs" \
+    --site "$KNOT_SITE" --deploy-root "$KNOT_DEPLOY_ROOT" ||
+    knot_warn "公网入口申请提示生成失败；请手动查看 sites/$KNOT_SITE/site.env 与 profile.json。"
+fi
