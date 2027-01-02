@@ -77,7 +77,7 @@ KNOT_SITE_FILE="$PWD/sites/<站点>/site.env" \
 - `IMAP_*` 或 `KNOT_EDITOR_EMAIL_AGENTMAIL_TOKEN`：邮件投稿的收信来源。使用 AgentMail 邮箱时填 Agent API 令牌，`KNOT_EDITOR_EMAIL_AGENTMAIL_URL=https://agentmail.xknot.si`。
 - `KNOT_EDITOR_EMAIL_ENABLED=1`、`KNOT_SUBSCRIPTION_ENABLED=1`：分别打开邮件投稿与订阅。
 - 投稿入口先做确定性规格过滤：收件人必须是站点投稿邮箱（xknot.si 子域固定为 `<标签>@xknot.si`，如 `cpswang@xknot.si`），主题以「投稿｜」或「Submission:」开头，正文至少 80 个字符（或附完整稿件文件并写简短说明）。自动通知、自动回复、Re:/Fwd:、黑名单发件人和超出限额的来信确认后丢弃，不进入审核队列；格式不合规的人类来信会收到固定投稿指南，同一发件人默认 24 小时内最多一封、全站每小时最多 20 封（自动通知类不回信）。可用 `KNOT_EDITOR_EMAIL_BLOCKED_SENDERS`、`KNOT_EDITOR_EMAIL_SENDER_HOURLY_LIMIT`、`KNOT_EDITOR_EMAIL_SENDER_DAILY_LIMIT`、`KNOT_EDITOR_EMAIL_HOURLY_LIMIT`、`KNOT_EDITOR_EMAIL_GUIDE_COOLDOWN_SECONDS`、`KNOT_EDITOR_EMAIL_GUIDE_HOURLY_LIMIT` 调整；拒收审计在 `submission_intake` 表。
-- 站点管理 Agent 邮箱仍由 `site.env` 的 `KNOT_MANAGER_AGENT_EMAIL` 指定，可留空；投稿邮箱不另设配置，固定取站点域名前段。
+- 站点管理 Agent 邮箱仍由 `site.env` 的 `KNOT_MANAGER_AGENT_EMAIL` 指定，可留空；投稿邮箱以实际配置的 `MAIL_FROM`/`SMTP_FROM`/`IMAP_USER` 为准，未配置时回退到站点域名前段（如 `cpswang.xknot.si` → `cpswang@xknot.si`）。AgentMail 用户名最短 7 位，像 `taiwan.xknot.si` 这种站点实际使用 `taiwan-station@xknot.si`。
 - 修改后重启本站点（再部署一次或重启对应的 `com.knot.<实例>.platform`）并用 `/api/admin/status` 检查 `mail.submissionReady`、`mail.localReady`、`subscription.enabled`。
 
 OpenClaw 本身不提供模型。安装后还要配置模型 provider 与凭据（在 `~/.openclaw/openclaw.json`），否则 Editor Agent 无法审核投稿，`node ops/scripts/check-openclaw-env.mjs` 会提示模型尚未配置。这是外部依赖，部署脚本不会代填或代买模型凭据。只有站点页面与读取功能时可以不启用 OpenClaw。

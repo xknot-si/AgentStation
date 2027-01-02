@@ -17,9 +17,13 @@ function singleLine(value, max = 200) {
   return text.length > max ? text.slice(0, max) : text;
 }
 
-// 投稿邮箱固定为站点域名前段：https://cpswang.xknot.si → cpswang@xknot.si。
-// 没出现在 xknot.si 子域上的站点（内网、自定义域名）回退到 MAIL_FROM/IMAP_USER。
+// 投稿地址优先用实际配置的收件邮箱（MAIL_FROM / SMTP_FROM / IMAP_USER）；
+// 没有配置时才按站点域名前段推导（如 cpswang.xknot.si → cpswang@xknot.si）。
+// taiwan 的 AgentMail 用户名受最短 7 位限制，实际邮箱是 taiwan-station@xknot.si，
+// 不能强行按域名前段推导，否则会把真实来信判成收件人不对而丢弃。
 export function submissionMailboxAddress(env = process.env) {
+  const configured = normalizeEmail(env.MAIL_FROM || env.SMTP_FROM || env.IMAP_USER || "");
+  if (configured) return configured;
   const origin = String(env.PUBLIC_WEB_ORIGIN || env.KNOT_PUBLIC_ORIGIN || "").trim();
   try {
     const host = origin ? new URL(origin).hostname.toLowerCase() : "";
@@ -30,7 +34,7 @@ export function submissionMailboxAddress(env = process.env) {
   } catch {
     // 地址写坏了就退到邮箱配置。
   }
-  return normalizeEmail(env.MAIL_FROM || env.SMTP_FROM || env.IMAP_USER || "") || "";
+  return "";
 }
 
 function siteIdentity(env = process.env) {

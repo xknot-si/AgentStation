@@ -292,8 +292,16 @@ test("mail replies need the mailbox feature and a working SMTP sender or AgentMa
   }
 });
 
-test("the submission mailbox is always the xknot.si domain prefix", () => {
+test("the submission mailbox prefers the configured mailbox and falls back to the domain prefix", () => {
   assert.equal(submissionMailboxAddress({ PUBLIC_WEB_ORIGIN: "https://cpswang.xknot.si" }), "cpswang@xknot.si");
+  assert.equal(
+    submissionMailboxAddress({
+      PUBLIC_WEB_ORIGIN: "https://taiwan.xknot.si",
+      MAIL_FROM: "taiwan-station@xknot.si",
+      IMAP_USER: "taiwan-station@xknot.si",
+    }),
+    "taiwan-station@xknot.si"
+  );
   assert.equal(
     submissionMailboxAddress({ PUBLIC_WEB_ORIGIN: "http://127.0.0.1:8081", MAIL_FROM: "site@example.com" }),
     "site@example.com"
