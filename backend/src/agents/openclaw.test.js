@@ -27,10 +27,20 @@ test("a language name is not a BCP 47 tag", () => {
   assert.equal(reply.language, "");
 });
 
-test("a file the reviewer cannot read is still kept", () => {
-  const reply = parseIntelReply('{"verdict":"unreadable","reason":"附件打不开。","note":"一句","category":"电子书"}');
-  assert.equal(reply.verdict, "pass");
-  assert.equal(reply.category, "电子书");
+test("a missing, unknown or incomplete verdict never becomes pass", () => {
+  for (const text of [
+    '{"note":"一句"}',
+    '{"verdict":"unreadable","note":"一句"}',
+    '{"verdict":"hole","reason":"x"}',
+    '{"verdict":"revoke"}',
+    '{"verdict":"revoke","reason":"   "}',
+  ]) {
+    assert.throws(
+      () => parseIntelReply(text),
+      (error) => error.message === "agent_bad_json",
+      text
+    );
+  }
 });
 
 test("a revoke keeps the reason and drops the category", () => {

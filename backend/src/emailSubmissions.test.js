@@ -21,6 +21,7 @@ test("a compliant inbound email becomes a hidden submission without creating an 
     async query(sql, params) {
       calls.push({ sql, params });
       if (sql.includes("SELECT id, status FROM email_submissions")) return { rows: [] };
+      if (sql.includes("detail->'emailSubmission'->>'messageKey' = $1")) return { rows: [] };
       if (sql.includes("INSERT INTO email_submissions")) return { rows: [{ id: "sub-1" }] };
       if (sql.includes("UPDATE email_submissions")) return { rowCount: 1 };
       throw new Error(`unexpected query: ${sql}`);
@@ -74,6 +75,185 @@ test("a compliant inbound email becomes a hidden submission without creating an 
     assert.ok(calls.some((call) => call.sql.includes("status = 'posted'")));
     assert.ok(calls.some((call) => call.sql === "markSeen"));
     assert.ok(!calls.some((call) => /accounts|ensureSubmitterAccount/.test(call.sql)));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a crash-window redelivery links the existing intel instead of creating a second one", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "knot-email-"));
+  const calls = [];
+  let postCalls = 0;
+  let marked = 0;
+  const pool = {
+    async query(sql, params) {
+      calls.push({ sql, params });
+      if (sql.includes("SELECT id, status FROM email_submissions")) return { rows: [] };
+      if (sql.includes("INSERT INTO email_submissions")) return { rows: [{ id: "sub-recovered" }] };
+      if (sql.includes("detail->'emailSubmission'->>'messageKey' = $1")) return { rows: [{ id: "intel-existing" }] };
+      if (sql.includes("FROM intel") && sql.includes("verdict = 'pending'")) return { rows: [] };
+      if (sql.includes("UPDATE email_submissions SET status = 'posted'")) return { rowCount: 1 };
+      throw new Error(`unexpected query: ${sql}`);
+    },
+  };
+  const message = {
+    messageId: "<recovered@example.com>",
+    from: [{ name: "Writer", address: "writer@example.com" }],
+    to: [{ name: "", address: ADDRESS }],
+    subject: "A title that is already waiting for review",
+    text: LONG_BODY,
+    attachments: [],
+  };
+  const mail = {
+    imapReady: true,
+    async listMessages() {
+      return [{ uid: 8, messageId: "<recovered@example.com>" }];
+    },
+    async readMessage() {
+      return message;
+    },
+    async markSeen() {
+      marked += 1;
+    },
+  };
+  try {
+    const result = await runEmailSubmissionCycle(pool, {
+      mail,
+      uploadDir: dir,
+      log: () => {},
+      env: {},
+      submissionAddress: ADDRESS,
+      blockedSenders: [],
+      limits: NO_LIMITS,
+      post: async () => {
+        postCalls += 1;
+        return { id: "intel-duplicate" };
+      },
+    });
+    assert.equal(result.posted, 1);
+    assert.equal(result.failed, 0);
+    assert.equal(postCalls, 0);
+    assert.equal(marked, 1);
+    const update = calls.find((call) => call.sql.includes("UPDATE email_submissions SET status = 'posted'"));
+    assert.deepEqual(update.params.slice(0, 2), ["sub-recovered", "intel-existing"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an intel persisted before post() threw is linked and acknowledged, not marked failed", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "knot-email-"));
+  const calls = [];
+  let persisted = false;
+  let marked = 0;
+  const pool = {
+    async query(sql, params) {
+      calls.push({ sql, params });
+      if (sql.includes("SELECT id, status FROM email_submissions")) return { rows: [] };
+      if (sql.includes("INSERT INTO email_submissions")) return { rows: [{ id: "sub-partial" }] };
+      if (sql.includes("detail->'emailSubmission'->>'messageKey' = $1")) {
+        return { rows: persisted ? [{ id: "intel-persisted" }] : [] };
+      }
+      if (sql.includes("FROM intel") && sql.includes("verdict = 'pending'")) return { rows: [] };
+      if (sql.includes("UPDATE email_submissions SET status = 'posted'")) return { rowCount: 1 };
+      throw new Error(`unexpected query: ${sql}`);
+    },
+  };
+  const message = {
+    messageId: "<partial@example.com>",
+    from: [{ name: "Writer", address: "writer@example.com" }],
+    to: [{ name: "", address: ADDRESS }],
+    subject: "Post persisted before the return failed",
+    text: LONG_BODY,
+    attachments: [],
+  };
+  const mail = {
+    imapReady: true,
+    async listMessages() {
+      return [{ uid: 9, messageId: "<partial@example.com>" }];
+    },
+    async readMessage() {
+      return message;
+    },
+    async markSeen() {
+      marked += 1;
+    },
+  };
+  try {
+    const result = await runEmailSubmissionCycle(pool, {
+      mail,
+      uploadDir: dir,
+      log: () => {},
+      env: {},
+      submissionAddress: ADDRESS,
+      blockedSenders: [],
+      limits: NO_LIMITS,
+      post: async () => {
+        persisted = true;
+        throw new Error("returned_too_late");
+      },
+    });
+    assert.equal(result.posted, 1);
+    assert.equal(result.failed, 0);
+    assert.equal(marked, 1);
+    assert.ok(calls.some((call) => call.sql.includes("UPDATE email_submissions SET status = 'posted'")));
+    assert.ok(!calls.some((call) => call.sql.includes("SET status = 'failed'")));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a post failure without any persisted intel is still recorded as failed", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "knot-email-"));
+  const calls = [];
+  let marked = 0;
+  const pool = {
+    async query(sql, params) {
+      calls.push({ sql, params });
+      if (sql.includes("SELECT id, status FROM email_submissions")) return { rows: [] };
+      if (sql.includes("INSERT INTO email_submissions")) return { rows: [{ id: "sub-failed" }] };
+      if (sql.includes("detail->'emailSubmission'->>'messageKey' = $1")) return { rows: [] };
+      if (sql.includes("UPDATE email_submissions SET status = 'failed'")) return { rowCount: 1 };
+      throw new Error(`unexpected query: ${sql}`);
+    },
+  };
+  const message = {
+    messageId: "<failed@example.com>",
+    from: [{ name: "Writer", address: "writer@example.com" }],
+    to: [{ name: "", address: ADDRESS }],
+    subject: "Nothing was persisted",
+    text: LONG_BODY,
+    attachments: [],
+  };
+  const mail = {
+    imapReady: true,
+    async listMessages() {
+      return [{ uid: 10, messageId: "<failed@example.com>" }];
+    },
+    async readMessage() {
+      return message;
+    },
+    async markSeen() {
+      marked += 1;
+    },
+  };
+  try {
+    const result = await runEmailSubmissionCycle(pool, {
+      mail,
+      uploadDir: dir,
+      log: () => {},
+      env: {},
+      submissionAddress: ADDRESS,
+      blockedSenders: [],
+      limits: NO_LIMITS,
+      post: async () => {
+        throw new Error("database_unavailable");
+      },
+    });
+    assert.equal(result.posted, 0);
+    assert.equal(result.failed, 1);
+    assert.equal(marked, 1);
+    assert.ok(calls.some((call) => call.sql.includes("SET status = 'failed'")));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

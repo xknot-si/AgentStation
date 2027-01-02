@@ -15,7 +15,7 @@
 import { createHash } from "node:crypto";
 import { rm, writeFile } from "node:fs/promises";
 import { keyEntry, truthy } from "@knot/config";
-import { createEmailIntel } from "./intel.js";
+import { createEmailIntel, resumePendingReviews } from "./intel.js";
 import { createMailClient, imapReady } from "./mailClient.js";
 import { MAX_FILES, MAX_IMAGES, isArchiveUpload, isAttachmentUpload, isBmpImageUpload, uploadName } from "./information.js";
 import { ensureLayout, tmpPath } from "./storage.js";
@@ -591,6 +591,28 @@ export async function runEmailSubmissionCycle(
     }
     const id = claimed.rows[0].id;
     try {
+      // 上一次进程可能在 intel 已写入、email_submissions 尚未标 posted 时退出。
+      // 同一 message_key 已经有 intel 时只补关联并重新排队，不再生成第二条。
+      const existing = await pool.query(
+        `SELECT id FROM intel
+          WHERE detail->'emailSubmission'->>'messageKey' = $1
+          ORDER BY created_at ASC, id ASC
+          LIMIT 1`,
+        [key]
+      );
+      if (existing.rows[0]) {
+        await pool.query(
+          `UPDATE email_submissions SET status = 'posted', intel_id = $2, last_error = NULL, updated_at = now() WHERE id = $1`,
+          [id, existing.rows[0].id]
+        );
+        await resumePendingReviews(pool).catch((error) =>
+          log(`邮件投稿：恢复待审记录排队失败（${codeOf(error)}）`)
+        );
+        await markSeen(summary.uid);
+        result.posted += 1;
+        log(`邮件投稿：已恢复同一封信的待审记录 ${existing.rows[0].id}`);
+        continue;
+      }
       const attachments = await storeEmailAttachments(pool, { uploadDir, message, storeFile });
       if (attachments.skipped.length || attachments.ignored) {
         log(`邮件投稿：${attachments.skipped.length} 个附件被跳过，${attachments.ignored} 个附件不在可接收的类型或数量里`);
@@ -610,6 +632,37 @@ export async function runEmailSubmissionCycle(
       result.recorded += 1;
       result.posted += 1;
     } catch (error) {
+      // post() 可能已经提交 intel，但返回前的读取/附件关联失败。此时不能把它
+      // 记成 failed 再 ack，否则邮件被丢弃、隐藏内容却仍可能被审核公开。
+      let recovered = null;
+      try {
+        const existing = await pool.query(
+          `SELECT id FROM intel
+            WHERE detail->'emailSubmission'->>'messageKey' = $1
+            ORDER BY created_at ASC, id ASC
+            LIMIT 1`,
+          [key]
+        );
+        recovered = existing.rows[0]?.id || null;
+        if (recovered) {
+          await pool.query(
+            `UPDATE email_submissions SET status = 'posted', intel_id = $2, last_error = NULL, updated_at = now() WHERE id = $1`,
+            [id, recovered]
+          );
+          await resumePendingReviews(pool).catch((retryError) =>
+            log(`邮件投稿：恢复待审记录排队失败（${codeOf(retryError)}）`)
+          );
+        }
+      } catch (recoveryError) {
+        log(`邮件投稿：核对已写入的待审记录失败（${codeOf(recoveryError)}）`);
+        throw error;
+      }
+      if (recovered) {
+        await markSeen(summary.uid);
+        result.posted += 1;
+        log(`邮件投稿：邮件已入库但返回失败，已恢复待审记录 ${recovered}（${codeOf(error)}）`);
+        continue;
+      }
       await pool.query(
         `UPDATE email_submissions SET status = 'failed', last_error = $2, updated_at = now() WHERE id = $1`,
         [id, codeOf(error)]

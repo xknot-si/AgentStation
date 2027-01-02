@@ -185,11 +185,16 @@ function languageOf(value) {
 export function parseIntelReply(text) {
   const value = jsonObjectOf(text, { fenced: true });
   const note = clip(value.note, 400);
-  if (value.verdict === "revoke" || value.verdict === "reject") {
+  const verdict = cleanText(value.verdict).toLowerCase();
+  if (verdict === "revoke" || verdict === "reject") {
     const reason = cleanText(value.reason || value.reject?.reason);
     const notify = value.notify === true || value.notify === "true";
     const language = languageOf(value);
     if (reason) return { verdict: "revoke", reason, notify, note: "", category: "", language, topics: [] };
+    throw failure("agent_bad_json", "revoke 判定缺少 reason");
+  }
+  if (verdict !== "pass") {
+    throw failure("agent_bad_json", "verdict 必须是 pass 或 revoke");
   }
   const language = languageOf(value);
   return {
@@ -630,14 +635,15 @@ export function buildReviewPrompt(intel, { images = [], files = [], imageFailure
 // 提示词有没有生效才是可测量的。
 function repairMessage(previous, error) {
   return [
-    "上一次回复没有被接受，原因是它不是一个能解析的 JSON 对象。",
+    "上一次回复没有被接受，原因是它不是一个能解析的 JSON 对象，或判定结构不符合要求。",
     "只重新交回一个 JSON 对象，不要 Markdown，不要解释，字段与要求同前一条消息。",
+    "verdict 只能是 pass 或 revoke；revoke 必须有非空的 reason。",
     "字符串里的引号请用中文引号「」或单引号，避免破坏 JSON。",
     "",
     "上一次的回复（截断）：",
     String(previous || "").slice(0, 800),
     "",
-    `原因：${summarizeFailure(error?.message || error?.detail || "agent_bad_json") || "agent_bad_json"}`,
+    `原因：${summarizeFailure(error?.detail || error?.message || "agent_bad_json") || "agent_bad_json"}`,
   ].join("\n");
 }
 
