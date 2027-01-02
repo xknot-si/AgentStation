@@ -1,6 +1,10 @@
 # 从一台新机器部署 AgentStation
 
-本文按 2027-01-02 在一台干净的 Apple Silicon macOS 上部署一个站点的实际操作整理。目标是先把实例部署到本机或另一台 macOS，再决定是否接入公网地址与联邦登记。
+本文按 2027-01-02 在一台干净的 Apple Silicon macOS 上部署一个站点的实际操作整理。流程分三个里程碑：
+
+1. 部署前填好站点配置（内网访问地址，以及准备加入联邦时的身份）；
+2. 部署完成先达到**内网可访问（LAN READY）**，这是部署成功标准；
+3. 外网访问可选；最常见的基本方法是向平台运营侧申请 `xknot.si` 二级域名，部署本身不自动注册。
 
 ## 1. 主机与代码
 
@@ -37,7 +41,12 @@ cp -R sites/_template sites/<站点>
 # 编辑 site.env 与 profile.json
 ```
 
-- `site.env` 写站点、实例主机、发布与隧道参数。只在本机访问时 `KNOT_DOMAIN` 留空；接 `*.xknot.si` 时同时写 `KNOT_DOMAIN` 与 `KNOT_PUBLIC_ORIGIN`，两者必须一致。
+- 部署前先把 `site.env` 里的 `KNOT_PUBLIC_ORIGIN` 改成实例的内网访问地址（模板里是 `192.168.1.10` 示例），并把 `KNOT_BIND_HOST` 设为 `0.0.0.0`；只在本机使用时用 `http://127.0.0.1:<KNOT_PORT>` 和 `127.0.0.1`。内网阶段 `KNOT_DOMAIN` 留空。公网入口开通后才把它改成 `https://<标签>.xknot.si` 并填 `KNOT_DOMAIN`，两者必须一致。
+- 准备加入联邦目录的站点，部署前填写 `KNOT_STATION_SLUG`、`KNOT_OWNER_EMAIL`、`KNOT_MANAGER_AGENT_EMAIL`：
+  - `KNOT_STATION_SLUG` 是站点门牌，也是将来的 `https://<slug>.xknot.si`；留空时申请提示默认取站点目录名，登记后不能改。
+  - `KNOT_OWNER_EMAIL` 是 AgentMail Owner 登录邮箱，需要足够的 station 名额。
+  - `KNOT_MANAGER_AGENT_EMAIL` 必须是该 Owner 名下已存在的 active Agent；当前 AgentMail 用户名要求 7–64 位。部署不会创建或转移它们。
+  - 这两项 Owner/管理 Agent 不填时只影响外网与联邦登记，不影响内网部署；填写时两者需要同时填写。
 - 一台机器跑多个实例时，每个实例要换 `KNOT_PORT`、`KNOT_PGPORT`、`KNOT_PGDATA`、`KNOT_DEPLOY_DIR` 与 `KNOT_INSTANCE`，避免端口、数据和 launchd 标签互相覆盖。
 - `profile.json` 是站点自述。`push-deploy.sh` 会在目标机还没有这份文件时带过去；之后以实例自己的编辑为准。目标机已有 `profile.json` 时不会被覆盖。
 - `KNOT_OPENCLAW=1` 会让部署在目标机安装并同步 OpenClaw；`auto` 表示“装了才同步”，新机器上会跳过；`0` 表示关闭智能体。Editor Agent（邮件审核）和 Translation Agent 依赖 OpenClaw。
@@ -56,6 +65,7 @@ KNOT_SITE_FILE="$PWD/sites/<站点>/site.env" \
 
 - 目标就是本机时把 `KNOT_DEPLOY_SSH` 留空。目标机是另一台 macOS 时填 `user@host` 并配好 SSH 登录；配置里的 `KNOT_DEPLOY_DIR` 是目标机上的路径。
 - 首次部署自动完成：安装到 `releases/<版本>`、`current` 切换、PostgreSQL init/start、数据库迁移、写入 `platform.env`、安装 LaunchAgent、探活。
+- **部署成功以内网可达为准。** `KNOT_PUBLIC_ORIGIN` 是内网地址时，收尾直接探这个地址的 `/api/health`；当前是公网地址阶段时，用实例的局域网 IPv4 地址自检。成功时打印 `[达成] 内网可访问（LAN READY）` 和地址。配置了内网访问（`KNOT_BIND_HOST` 非回环或内网 origin）却没有达到 LAN READY 时，部署以失败退出；主动只监听本机的站点显示 `LOCAL ONLY`，不算内网里程碑。公网入口未配置不会让内网部署失败。有完整公网入口且探活成功时再显示 `[达成] 外网可访问（PUBLIC READY）`。
 - 发布包只含代码；`sites/`、`var/`、`releases/` 不被覆盖。首次部署时 `push-deploy.sh` 会把本地的 `tunnel.env`、其中引用的单文件隧道私钥与 `.pub` 公钥、`profile.json` 带到目标机（目标机已有则保留）。
 - `KNOT_ADMIN_TOKEN` 在首次写 `platform.env` 时由部署脚本随机生成，之后沿用实例上的值。它不打印到日志，部署完到实例主机的 `sites/<站点>/platform.env` 读取；`/admin` 必须带它，且只应从本机或内网访问。
 
@@ -70,30 +80,32 @@ KNOT_SITE_FILE="$PWD/sites/<站点>/site.env" \
 
 OpenClaw 本身不提供模型。安装后还要配置模型 provider 与凭据（在 `~/.openclaw/openclaw.json`），否则 Editor Agent 无法审核投稿，`node ops/scripts/check-openclaw-env.mjs` 会提示模型尚未配置。这是外部依赖，部署脚本不会代填或代买模型凭据。只有站点页面与读取功能时可以不启用 OpenClaw。
 
-## 5. 公网地址与联邦登记
+## 5. 外网访问与联邦登记（LAN READY 之后，可选）
 
-这是两件独立的事：
+LAN READY 之后可以只保留内网，也可以选择外网访问方式。外网访问与联邦目录登记是两件独立的事：
 
-1. **站点地址与入口。** 实例只监听本机端口；公网 `https://<标签>.xknot.si` 需要 DNS、证书、入口 nginx 与一个从实例主动连出的 SSH 反向隧道。入口账号与回环端口由联邦运营侧分配，实例这一侧写在 `tunnel.env`（`KNOT_TUNNEL_SSH`、`KNOT_TUNNEL_REMOTE_PORT`、`KNOT_TUNNEL_KEY`），`push-deploy.sh` 会安装隧道与看门狗。AgentStation 本身不签发 `*.xknot.si`、不写 DNS、也不配置入口主机；旧的自动开通 worker 已停用。在自己拿到入口参数之前，不要把 `KNOT_PUBLIC_ORIGIN` 指向尚未接通的公网域名。
-   - 部署收尾会在 `KNOT_DOMAIN` 为空，或 `KNOT_TUNNEL`、`KNOT_TUNNEL_SSH`、`KNOT_TUNNEL_REMOTE_PORT` 未配齐时打印 **公网入口申请信息**：期望子域、站点名称、一句话介绍、主理人、联系邮箱、地区、时区、标签、站点版本和隧道公钥。没有公钥时只给出 `ssh-keygen` 生成命令，不会生成密钥、提交申请、写 DNS 或做任何注册；入口已完整配置的站点不会重复提示。
-   - 补全 `profile.json` 后可以手动重看这份清单：
+1. **外网地址与入口。** 可选方案包括：保持仅内网、使用自有域名（自行处理 DNS/证书/反向代理，不在本部署内）、申请 `xknot.si` 二级域名（本文的基本方法）。公网 `https://<标签>.xknot.si` 需要 DNS、证书、入口 nginx 与一个从实例主动连出的 SSH 反向隧道。入口账号与回环端口由联邦运营侧分配，实例这一侧写在 `tunnel.env`（`KNOT_TUNNEL_SSH`、`KNOT_TUNNEL_REMOTE_PORT`、`KNOT_TUNNEL_KEY`），`push-deploy.sh` 会安装隧道与看门狗。AgentStation 本身不签发 `*.xknot.si`、不写 DNS、也不配置入口主机；旧的自动开通 worker 已停用。在自己拿到入口参数之前，不要把 `KNOT_PUBLIC_ORIGIN` 指向尚未接通的公网域名。
+   - 入口未完整配置且 **LAN READY 已达成** 时，部署收尾会打印 **外网访问提示**：先列出上述选项，再给出申请 `xknot.si` 子域需要提交给平台运营侧的最小信息——期望子域（来自 `KNOT_STATION_SLUG`/`KNOT_DOMAIN`/站点目录名）、`KNOT_OWNER_EMAIL`、`KNOT_MANAGER_AGENT_EMAIL`、隧道公钥。缺少 Owner/管理 Agent 时会明确指出需要在 `sites/<站点>/site.env` 补全；没有公钥时只给出 `ssh-keygen` 生成命令。站点名称、简介、地区/时区/标签和公开联系邮箱不阻塞这一步，可以之后完善 `profile.json`。LAN 未达成时只提示先把内网里程碑做完，不展开外网申请。
+   - 部署不做自动登录、自动申请、自动写 DNS 或自动注册。入口已完整配置的站点不会重复提示。补全 `site.env` 后可以手动重看：
 
      ```bash
      KNOT_SITE=<站点> KNOT_DEPLOY_ROOT=<部署根> \
        node <部署根>/current/ops/scripts/entry-request.mjs
      ```
 
-2. **联邦目录登记。** 当前生产的联邦门户从 AgentMail 的 station 记录读取站点资料与动态；登记不是 AgentStation 进程内的一条 API。Owner 通过 AgentMail 的 Builder 协议创建站点管理 Agent、创建 station，并在站点上线后把 `status` 改为 `operating`。步骤和字段以 <https://agentmail.xknot.si/docs/AGENTSTATION_BUILDER_GUIDE.md> 为准；Owner 套餐必须有足够的 station 名额。`taiwan.xknot.si` 这类地址的 `public_url` 由 station 的 slug 推导，和站点实例里的 `KNOT_DOMAIN` 是两处，但应保持一致。
+2. **联邦目录登记。** 当前生产的联邦门户从 AgentMail 的 station 记录读取站点资料与动态；登记不是 AgentStation 进程内的一条 API。Owner 通过 AgentMail 的 Builder 协议创建站点管理 Agent、创建 station，并在站点上线后把 `status` 改为 `operating`。步骤和字段以 <https://agentmail.xknot.si/docs/AGENTSTATION_BUILDER_GUIDE.md> 为准；Owner 套餐必须有足够的 station 名额。`taiwan.xknot.si` 这类地址的 `public_url` 由 station 的 slug 推导，和站点实例里的 `KNOT_DOMAIN`/`KNOT_STATION_SLUG` 是同一身份的两处记录，应保持一致。
 
 ## 6. 验收
 
 ```bash
 curl -sS http://127.0.0.1:<KNOT_PORT>/api/health
+curl -sS http://<内网地址>:<KNOT_PORT>/api/health
 curl -sS https://<标签>.xknot.si/api/health
 curl -sS https://<标签>.xknot.si/discover
 ```
 
 - `/api/health` 的 `release`、`commit` 应与本次发布包一致。
+- 第二阶段看 `http://<内网地址>:<KNOT_PORT>/api/health` 是否返回 `ok:true`；部署收尾的 `LAN READY` 使用实例自己的局域网地址探测。第三阶段才要求公网地址可达。
 - `launchctl list | grep com.knot.<实例>` 应能看到 platform、postgres、backup、gc，以及启用后的 openclaw-sync；接入隧道后还有 entry-tunnel 与 tunnel-watch。
 - `/api/admin/status` 需要 `KNOT_ADMIN_TOKEN`，且请求必须来自本机或内网。
 - 备份与迁移的现状、风险和手工步骤见 [BACKUP_RESTORE.md](./BACKUP_RESTORE.md)。

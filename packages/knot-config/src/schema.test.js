@@ -145,18 +145,27 @@ test("a public site can opt out of backups with null", () => {
   assert.ok(undecided.warnings.some((message) => message.includes("写 null")));
 });
 
-test("local deployment must stay on loopback", () => {
+test("内网阶段接受局域网私有地址，自有公网域名仍不在当前部署范围", () => {
   const lan = checkSite({
     KNOT_ADMIN_EMAIL: "dev@example.com",
     KNOT_PUBLIC_ORIGIN: "http://192.168.1.10:8080",
+    KNOT_BIND_HOST: "0.0.0.0",
+    KNOT_BACKUP_DIR: "/backups",
   });
-  assert.ok(lan.errors.some((message) => message.includes("用户改造范围")));
+  assert.deepEqual(lan.errors, []);
+
+  const local = checkSite({
+    KNOT_ADMIN_EMAIL: "dev@example.com",
+    KNOT_PUBLIC_ORIGIN: "http://127.0.0.1:8080",
+    KNOT_BACKUP_DIR: "/backups",
+  });
+  assert.deepEqual(local.errors, []);
 
   const custom = checkSite({
     KNOT_ADMIN_EMAIL: "dev@example.com",
     KNOT_PUBLIC_ORIGIN: "https://knot.example.com",
   });
-  assert.ok(custom.errors.some((message) => message.includes("用户改造范围")));
+  assert.ok(custom.errors.some((message) => message.includes("局域网私有地址")));
 
   const tunnel = checkSite({
     KNOT_ADMIN_EMAIL: "dev@example.com",
@@ -164,6 +173,50 @@ test("local deployment must stay on loopback", () => {
     KNOT_TUNNEL: "1",
   });
   assert.ok(tunnel.errors.some((message) => message.includes("KNOT_TUNNEL=0")));
+});
+
+test("局域网地址配回环绑定会提示内网打不开", () => {
+  const result = checkSite({
+    KNOT_PUBLIC_ORIGIN: "http://192.168.1.10:8080",
+    KNOT_BIND_HOST: "127.0.0.1",
+    KNOT_BACKUP_DIR: "/backups",
+  });
+  assert.ok(result.warnings.some((message) => message.includes("KNOT_BIND_HOST")));
+});
+
+test("联邦身份可预填 slug、Owner 与管理 Agent，并给出格式提醒", () => {
+  const good = checkSite({
+    KNOT_PUBLIC_ORIGIN: "http://192.168.1.10:8080",
+    KNOT_BIND_HOST: "0.0.0.0",
+    KNOT_BACKUP_DIR: "/backups",
+    KNOT_STATION_SLUG: "taiwan",
+    KNOT_OWNER_EMAIL: "owner@example.com",
+    KNOT_MANAGER_AGENT_EMAIL: "taiwan-station@xknot.si",
+  });
+  assert.deepEqual(good.errors, []);
+  assert.deepEqual(good.warnings, []);
+
+  const invalid = checkSite({
+    KNOT_STATION_SLUG: "Bad--Slug",
+    KNOT_OWNER_EMAIL: "not-an-email",
+    KNOT_MANAGER_AGENT_EMAIL: "also-not-an-email",
+  });
+  const text = invalid.errors.join("\n");
+  assert.match(text, /KNOT_STATION_SLUG/);
+  assert.match(text, /KNOT_OWNER_EMAIL/);
+  assert.match(text, /KNOT_MANAGER_AGENT_EMAIL/);
+
+  const partial = checkSite({ KNOT_OWNER_EMAIL: "owner@example.com" });
+  assert.ok(partial.warnings.some((message) => message.includes("同时填写")));
+  const shortManager = checkSite({ KNOT_MANAGER_AGENT_EMAIL: "taiwan@xknot.si" });
+  assert.ok(shortManager.warnings.some((message) => message.includes("至少 7 位")));
+  const mismatch = checkSite({
+    KNOT_STATION_SLUG: "taiwan",
+    KNOT_DOMAIN: "other.xknot.si",
+    KNOT_PUBLIC_ORIGIN: "https://other.xknot.si",
+    KNOT_BACKUP_DIR: "/backups",
+  });
+  assert.ok(mismatch.warnings.some((message) => message.includes("不一致")));
 });
 
 test("subdomain deployment needs both a domain and a matching public origin", () => {

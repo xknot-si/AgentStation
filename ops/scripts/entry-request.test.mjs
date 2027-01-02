@@ -12,47 +12,44 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT = path.join(HERE, "entry-request.mjs");
 const DEPLOY = readFileSync(path.join(HERE, "deploy-site.sh"), "utf8");
 
-test("入口申请清单列出要提交给运营侧的站点信息与公钥", () => {
+test("外网访问提示列出可选方案与申请 xknot.si 所需的四项信息", () => {
   const text = formatEntryRequest({
     siteName: "taiwan",
     siteDir: "/tmp/site",
-    siteEnv: { KNOT_DOMAIN: "taiwan.xknot.si" },
-    profile: {
-      name: "Taiwan",
-      tagline: "An AgentStation hosted in Taiwan.",
-      owner: "PaulWang",
-      contact: "manwjh@126.com",
-      region: "TW",
-      timezone: "Asia/Taipei",
-      tags: ["Taiwan", "Agent"],
+    siteEnv: {
+      KNOT_DOMAIN: "taiwan.xknot.si",
+      KNOT_STATION_SLUG: "taiwan",
+      KNOT_OWNER_EMAIL: "manwjh@gmail.com",
+      KNOT_MANAGER_AGENT_EMAIL: "taiwan-station@xknot.si",
     },
     publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexample",
-    buildInfo: { version: "2.1.2", commit: "abc1234", platform: "darwin-arm64" },
   });
+  assert.match(text, /外网访问提示（可选；本部署不会自动注册）/);
+  assert.match(text, /仅内网访问/);
+  assert.match(text, /自有域名/);
+  assert.match(text, /申请 xknot\.si 二级域名：以下是基本方法/);
   assert.match(text, /本部署不会自动注册/);
   assert.match(text, /期望子域：taiwan（https:\/\/taiwan\.xknot\.si）/);
-  assert.match(text, /站点名称：Taiwan/);
-  assert.match(text, /一句话介绍：An AgentStation hosted in Taiwan\./);
-  assert.match(text, /主理人：PaulWang/);
-  assert.match(text, /联系邮箱：manwjh@126\.com/);
-  assert.match(text, /地区：TW/);
-  assert.match(text, /时区：Asia\/Taipei/);
-  assert.match(text, /标签：Taiwan、Agent/);
-  assert.match(text, /站点版本：2\.1\.2（abc1234，darwin-arm64）/);
+  assert.match(text, /AgentMail Owner：manwjh@gmail\.com/);
+  assert.match(text, /管理 Agent：taiwan-station@xknot\.si/);
   assert.match(text, /隧道公钥：ssh-ed25519 /);
   assert.doesNotMatch(text, /ssh-keygen/);
+  assert.doesNotMatch(text, /站点版本：/);
+  assert.doesNotMatch(text, /profile\.json 还缺/);
+  assert.match(text, /展示资料可在站点上线后完善 profile\.json/);
   assert.match(text, /AgentMail station/);
 });
 
-test("缺少子域、资料或公钥时给出明确的待补项与生成命令", () => {
+test("缺少联邦身份或公钥时给出明确的待补项与生成命令", () => {
   const text = formatEntryRequest({
     siteName: "new-station",
     siteDir: "/home/bot/knot/new-station/sites/new-station",
     siteEnv: {},
-    profile: { name: "New Station" },
   });
-  assert.match(text, /期望子域：未确定/);
-  assert.match(text, /profile\.json 还缺：一句话介绍、主理人、联系邮箱、地区、时区、标签/);
+  assert.match(text, /期望子域：new-station（https:\/\/new-station\.xknot\.si）/);
+  assert.match(text, /AgentMail Owner：（未填写）/);
+  assert.match(text, /管理 Agent：（未填写）/);
+  assert.match(text, /申请前请在 sites\/new-station\/site\.env 补全 KNOT_OWNER_EMAIL 与 KNOT_MANAGER_AGENT_EMAIL/);
   assert.match(text, /隧道公钥：尚未生成/);
   assert.match(text, /ssh-keygen -t ed25519 -N '' -C 'knot-tunnel-new-station' -f '\/home\/bot\/knot\/new-station\/sites\/new-station\/tunnel_ed25519'/);
   assert.match(text, /只提交 \.pub，私钥不要外发/);
@@ -69,6 +66,9 @@ test("脚本输出不包含平台密钥与私钥内容", () => {
       "KNOT_DOMAIN=demo.xknot.si",
       "KNOT_PORT=8081",
       "KNOT_BACKUP_DIR=/tmp/demo-backups",
+      "KNOT_STATION_SLUG=demo",
+      "KNOT_OWNER_EMAIL=owner@example.com",
+      "KNOT_MANAGER_AGENT_EMAIL=demo-station@xknot.si",
       "",
     ].join("\n"),
   );
@@ -101,7 +101,9 @@ test("脚本输出不包含平台密钥与私钥内容", () => {
   let result = run();
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /期望子域：demo（https:\/\/demo\.xknot\.si）/);
-  assert.match(result.stdout, /站点名称：Demo Station/);
+  assert.match(result.stdout, /AgentMail Owner：owner@example\.com/);
+  assert.match(result.stdout, /管理 Agent：demo-station@xknot\.si/);
+  assert.doesNotMatch(result.stdout, /站点名称：Demo Station/);
   assert.match(result.stdout, /隧道公钥：尚未生成/);
   assert.doesNotMatch(result.stdout, /PRIVATE-KEY-MARKER/);
   assert.doesNotMatch(result.stdout, /platform-secret-marker/);
@@ -162,6 +164,11 @@ test("缺少 .pub 时从现有隧道私钥推导公钥，输出不包含私钥�
 
 test("部署收尾在缺少完整入口配置时调申请清单，不自动注册", () => {
   assert.match(DEPLOY, /entry-request\.mjs/);
-  assert.match(DEPLOY, /公网入口申请信息（人工办理）/);
-  assert.match(DEPLOY, /! knot_enabled KNOT_TUNNEL/);
+  assert.match(DEPLOY, /外网访问提示与入口申请信息（人工办理）/);
+  assert.match(DEPLOY, /PUBLIC_ENTRY_CONFIGURED/);
+  assert.match(DEPLOY, /lan-status\.mjs/);
+  assert.match(DEPLOY, /内网可访问/);
+  assert.match(DEPLOY, /LAN_EXPECTED/);
+  assert.match(DEPLOY, /未达到内网可访问/);
+  assert.match(DEPLOY, /先达到内网可访问/);
 });

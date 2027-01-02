@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// 打印申请 *.xknot.si 公网入口时需要提交给平台运营侧的信息。
+// 打印外网访问提示与申请 *.xknot.si 公网入口时需要提交的信息。
 //
-// 这里只读站点自己的公开资料与隧道公钥，不发网络请求、不生成密钥、不写 DNS，
+// 这里只读部署前填写的站点身份（slug / Owner / 管理 Agent）与隧道公钥，不发网络请求、不生成密钥、不写 DNS，
 // 也不做联邦目录登记。部署脚本在没有完整入口配置时调用它；需要重新查看时可以
 // 手动执行：
 //   KNOT_SITE=<站点> KNOT_DEPLOY_ROOT=<部署根> node ops/scripts/entry-request.mjs
@@ -36,31 +36,12 @@ function shellQuote(value) {
   return `'${String(value).replace(/'/g, `'\\''`)}'`;
 }
 
-function readProfile(file) {
-  try {
-    const payload = JSON.parse(readFileSync(file, "utf8"));
-    return payload && typeof payload === "object" && payload.site && typeof payload.site === "object"
-      ? payload.site
-      : {};
-  } catch {
-    return {};
-  }
-}
-
 function readTunnelEnv(file) {
   if (!existsSync(file)) return {};
   try {
     return parseEnv(readFileSync(file, "utf8"));
   } catch {
     return {};
-  }
-}
-
-function readBuild() {
-  try {
-    return JSON.parse(readFileSync(path.join(APP, "BUILD.json"), "utf8"));
-  } catch {
-    return null;
   }
 }
 
@@ -75,67 +56,62 @@ export function formatEntryRequest({
   siteName,
   siteDir,
   siteEnv = {},
-  profile = {},
-  tunnelEnv = {},
   publicKey = "",
   keyBase = "",
-  buildInfo = null,
 }) {
   const domain = oneLine(siteEnv.KNOT_DOMAIN, "");
-  const label = domain.endsWith(".xknot.si") ? domain.slice(0, -".xknot.si".length) : domain;
-  const tags = Array.isArray(profile.tags)
-    ? profile.tags.map((tag) => oneLine(tag, "")).filter(Boolean).join("、")
-    : "";
-  const missing = [
-    ["name", "站点名称"],
-    ["tagline", "一句话介绍"],
-    ["owner", "主理人"],
-    ["contact", "联系邮箱"],
-    ["region", "地区"],
-    ["timezone", "时区"],
-  ]
-    .filter(([key]) => !oneLine(profile[key], ""))
-    .map(([, labelText]) => labelText);
-  if (!tags) missing.push("标签");
-
-  const lines = [
-    "== 公网入口申请信息（提交给平台运营侧；本部署不会自动注册）",
-    label
-      ? `期望子域：${label}（https://${domain}）`
-      : "期望子域：未确定（请提供一个标签，最终地址为 https://<标签>.xknot.si）",
-    `站点名称：${oneLine(profile.name)}`,
-    `一句话介绍：${oneLine(profile.tagline)}`,
-    `主理人：${oneLine(profile.owner)}`,
-    `联系邮箱：${oneLine(profile.contact)}`,
-    `地区：${oneLine(profile.region)}`,
-    `时区：${oneLine(profile.timezone)}`,
-    `标签：${oneLine(tags)}`,
-  ];
-  if (buildInfo && buildInfo.version) {
-    lines.push(
-      `站点版本：${oneLine(buildInfo.version)}（${oneLine(buildInfo.commit, "?")}，${oneLine(buildInfo.platform, "?")}）`,
+  const domainLabel = domain.endsWith(".xknot.si") ? domain.slice(0, -".xknot.si".length) : "";
+  const configuredSlug = oneLine(siteEnv.KNOT_STATION_SLUG, "");
+  const label = configuredSlug || domainLabel || siteName;
+  const publicHost = domain || `${label}.xknot.si`;
+  const owner = oneLine(siteEnv.KNOT_OWNER_EMAIL, "");
+  const manager = oneLine(siteEnv.KNOT_MANAGER_AGENT_EMAIL, "");
+  const note = [];
+  if (!owner || !manager) {
+    note.push(
+      `申请前请在 sites/${siteName}/site.env 补全 KNOT_OWNER_EMAIL 与 KNOT_MANAGER_AGENT_EMAIL（仅内网使用可以留空）`,
     );
   }
-  if (missing.length) {
-    lines.push(`注意：profile.json 还缺：${missing.join("、")}；提交前请先补全。`);
+  if (!/^(?=.{2,63}$)(?!.*--)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label)) {
+    note.push(`期望子域 "${label}" 不符合 2-63 位小写字母/数字/连字符格式；请在 site.env 设置 KNOT_STATION_SLUG`);
   }
+  if (configuredSlug && domainLabel && configuredSlug !== domainLabel) {
+    note.push(`KNOT_STATION_SLUG=${configuredSlug} 与 KNOT_DOMAIN 的标签 ${domainLabel} 不一致`);
+  }
+
+  const lines = [
+    "== 外网访问提示（可选；本部署不会自动注册）",
+    "如果只需要内网访问，可以停在这里。外网访问可选：",
+    "  - 仅内网访问",
+    "  - 自有域名：自行处理 DNS、证书和反向代理（不在本部署内）",
+    "  - 申请 xknot.si 二级域名：以下是基本方法",
+    "",
+    "申请 xknot.si 子域时，把以下信息提交给平台运营侧：",
+    `  期望子域：${label}（https://${publicHost}）`,
+    `  AgentMail Owner：${owner || "（未填写）"}`,
+    `  管理 Agent：${manager || "（未填写）"}`,
+  ];
 
   let next = [];
   if (publicKey) {
-    lines.push(`隧道公钥：${oneLine(publicKey)}`);
+    lines.push(`  隧道公钥：${oneLine(publicKey)}`);
   } else {
     const base = keyBase || path.join(siteDir, "tunnel_ed25519");
     next = [
-      "隧道公钥：尚未生成",
-      "需要时在实例上生成，只提交 .pub，私钥不要外发：",
+      "  隧道公钥：尚未生成",
+      "申请前在实例上生成，只提交 .pub，私钥不要外发：",
       `  ssh-keygen -t ed25519 -N '' -C ${shellQuote(`knot-tunnel-${label || siteName}`)} -f ${shellQuote(base)}`,
       `  然后把 ${base}.pub 的内容作为“隧道公钥”提交。`,
     ];
   }
 
+  if (note.length) lines.push(`注意：${note.join("；")}。`);
+
   lines.push(
     ...next,
-    "运营侧负责 DNS、证书、入口 nginx、隧道账号与回环端口；入口开通后把交付的 tunnel.env 和私钥放到站点目录，再次部署即可启动隧道。",
+    "",
+    "站点名称、简介、地区/时区/标签和公开联系邮箱等展示资料可在站点上线后完善 profile.json，不作为外网申请的前置条件。",
+    "运营侧负责 DNS、证书、入口 nginx、隧道账号与回环端口；开通后把交付的 tunnel.env 和私钥放入站点目录，把公网地址填入 KNOT_PUBLIC_ORIGIN 与 KNOT_DOMAIN 并再次部署。",
     "联邦目录登记（AgentMail station）也不在本部署内自动完成；需 Owner 按 AgentMail Builder 协议另行办理。",
   );
   return `${lines.join("\n")}\n`;
@@ -174,11 +150,8 @@ function main(argv = process.argv.slice(2)) {
       siteName: paths.name,
       siteDir: paths.dir,
       siteEnv,
-      profile: readProfile(path.join(paths.dir, "profile.json")),
-      tunnelEnv,
       publicKey,
       keyBase,
-      buildInfo: readBuild(),
     }),
   );
   return 0;

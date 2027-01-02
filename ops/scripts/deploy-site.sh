@@ -811,8 +811,75 @@ if [[ -d "$KNOT_DEPLOY_ROOT/.incoming" ]]; then
   find "$KNOT_DEPLOY_ROOT/.incoming" -mindepth 1 -maxdepth 1 -type d -mtime +1 -print -exec rm -rf {} + 2>/dev/null || true
 fi
 
-if [[ "$PUBLIC_UNREACHABLE" == 1 ]]; then
-  echo "部分完成：本机已装好，公网入口现在打不通（隧道或入口 nginx）"
+PUBLIC_ENTRY_CONFIGURED=0
+if [[ -n "${KNOT_DOMAIN:-}" ]] && knot_enabled KNOT_TUNNEL &&
+  [[ -n "${KNOT_TUNNEL_SSH:-}" && -n "${KNOT_TUNNEL_REMOTE_PORT:-}" ]]; then
+  PUBLIC_ENTRY_CONFIGURED=1
+fi
+
+# 局域网里程碑：用实例自己的局域网 IPv4 地址探 /api/health，不依赖公网入口。
+LAN_STATUS="$("$KNOT_NODE_BIN" "$KNOT_APP_DIR/ops/scripts/lan-status.mjs" \
+  --bind-host "${KNOT_BIND_HOST:-127.0.0.1}" --port "$KNOT_PORT" \
+  --origin "${KNOT_PUBLIC_ORIGIN:-}" 2>/dev/null || true)"
+LAN_MILESTONE=0
+case "$LAN_STATUS" in
+  *"LAN_READY "*) LAN_MILESTONE=1 ;;
+esac
+LAN_EXPECTED=0
+ORIGIN_HOST="$(knot_origin_host "${KNOT_PUBLIC_ORIGIN:-}")"
+case "${KNOT_BIND_HOST:-127.0.0.1}" in
+  127.* | localhost | ::1 | "[::1]" | "") ;;
+  *) LAN_EXPECTED=1 ;;
+esac
+if [[ -z "${KNOT_DOMAIN:-}" ]]; then
+  case "$ORIGIN_HOST" in
+    127.* | localhost | ::1 | "[::1]" | "") ;;
+    *) LAN_EXPECTED=1 ;;
+  esac
+fi
+
+echo
+echo "== 部署里程碑"
+case "$LAN_STATUS" in
+  LOCAL_ONLY*)
+    if [[ "$LAN_EXPECTED" == 1 ]]; then
+      echo "    [未达成] 内网可访问：配置了内网地址，但 KNOT_BIND_HOST=${KNOT_BIND_HOST:-127.0.0.1} 仍只监听本机"
+    else
+      echo "    [未开启] 内网访问：当前只监听本机（KNOT_BIND_HOST=${KNOT_BIND_HOST:-127.0.0.1}）"
+    fi
+    echo "             需要内网访问时，把 KNOT_BIND_HOST 设为 0.0.0.0、KNOT_PUBLIC_ORIGIN 设为实例的内网地址后重新部署。"
+    ;;
+  *"LAN_READY "*)
+    echo "    [达成] 内网可访问（LAN READY，实例局域网地址自检）"
+    printf '%s\n' "$LAN_STATUS" | while IFS= read -r line; do
+      case "$line" in
+        LAN_READY\ *) echo "           ${line#LAN_READY }" ;;
+      esac
+    done
+    ;;
+  *)
+    echo "    [未达成] 内网可访问：本机探活正常，但局域网地址访问失败；检查 KNOT_PUBLIC_ORIGIN、KNOT_BIND_HOST、网卡地址与防火墙。"
+    ;;
+esac
+if [[ "$PUBLIC_ENTRY_CONFIGURED" == 1 ]]; then
+  if [[ "$PUBLIC_UNREACHABLE" == 1 ]]; then
+    echo "    [未达成] 外网访问：入口已配置，但公网探活失败"
+  else
+    echo "    [达成] 外网可访问（PUBLIC READY）"
+    echo "           ${KNOT_PUBLIC_ORIGIN}/"
+  fi
+else
+  echo "    [未配置] 外网访问（可选，见下方提示）"
+fi
+
+if [[ "$LAN_EXPECTED" == 1 && "$LAN_MILESTONE" != 1 ]]; then
+  echo "未达到内网可访问（LAN READY）；见上方检查项。"
+elif [[ "$PUBLIC_ENTRY_CONFIGURED" == 1 && "$PUBLIC_UNREACHABLE" == 1 ]]; then
+  echo "部分完成：本机与内网已可达，公网入口现在打不通（隧道或入口 nginx）"
+elif [[ "$PUBLIC_ENTRY_CONFIGURED" == 1 ]]; then
+  echo "OK: $KNOT_PUBLIC_ORIGIN"
+elif [[ "$LAN_EXPECTED" == 0 && "$LAN_STATUS" == LOCAL_ONLY* ]]; then
+  echo "LOCAL ONLY: ${KNOT_PUBLIC_ORIGIN}（当前仅本机）"
 else
   echo "OK: $KNOT_PUBLIC_ORIGIN"
 fi
@@ -822,12 +889,19 @@ if [[ -n "$PREV_TARGET" ]]; then
   echo "    回滚 $KNOT_DEPLOY_ROOT/current/ops/scripts/rollback.sh --site $KNOT_SITE"
 fi
 
-# ---- 11. 公网入口申请信息（人工办理）----
-# *.xknot.si 的入口由平台运营侧开通；部署只负责把需要提交的信息打出来，不发请求、
-# 不写 DNS、不自动注册。入口已完整配置的站点不重复提示。
-if [[ -z "${KNOT_DOMAIN:-}" ]] || ! knot_enabled KNOT_TUNNEL ||
-  [[ -z "${KNOT_TUNNEL_SSH:-}" || -z "${KNOT_TUNNEL_REMOTE_PORT:-}" ]]; then
-  "$KNOT_NODE_BIN" "$KNOT_APP_DIR/ops/scripts/entry-request.mjs" \
-    --site "$KNOT_SITE" --deploy-root "$KNOT_DEPLOY_ROOT" ||
-    knot_warn "公网入口申请提示生成失败；请手动查看 sites/$KNOT_SITE/site.env 与 profile.json。"
+# ---- 11. 外网访问提示与入口申请信息（人工办理）----
+# *.xknot.si 的入口由平台运营侧开通；部署只负责把可选方案和需要提交的信息打出来，
+# 不发请求、不写 DNS、不自动注册。入口已完整配置的站点不重复提示。
+if [[ "$PUBLIC_ENTRY_CONFIGURED" != 1 ]]; then
+  if [[ "$LAN_MILESTONE" == 1 ]]; then
+    "$KNOT_NODE_BIN" "$KNOT_APP_DIR/ops/scripts/entry-request.mjs" \
+      --site "$KNOT_SITE" --deploy-root "$KNOT_DEPLOY_ROOT" ||
+      knot_warn "外网访问提示生成失败；请手动查看 sites/$KNOT_SITE/site.env。"
+  else
+    echo "    先达到内网可访问（LAN READY），再考虑外网访问。"
+  fi
+fi
+
+if [[ "$LAN_EXPECTED" == 1 && "$LAN_MILESTONE" != 1 ]]; then
+  exit 1
 fi

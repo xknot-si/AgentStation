@@ -9,6 +9,7 @@
 
 export const GROUPS = [
   { id: "site", label: "站点" },
+  { id: "federation", label: "联邦身份（部署前填写）" },
   { id: "platform", label: "实例主机" },
   { id: "publish", label: "从开发机发布" },
   { id: "tunnel", label: "回源隧道" },
@@ -60,7 +61,7 @@ const SITE_KEYS = [
     group: "site",
     type: "url",
     default: "http://127.0.0.1:8080",
-    desc: "对外访问地址。只在本机时写 http://127.0.0.1:<KNOT_PORT>；接 xknot.si 子域后写中枢签发的 https://<标签>.xknot.si。",
+    desc: "当前对外访问地址。第一阶段（内网）写本机回环或局域网私有地址，如 http://192.168.3.33:<KNOT_PORT>；接 xknot.si 子域后写中枢签发的 https://<标签>.xknot.si。",
     example: "https://example.xknot.si",
   },
   {
@@ -68,8 +69,33 @@ const SITE_KEYS = [
     group: "site",
     type: "string",
     default: "",
-    desc: "xknot.si 签发的二级子域，形如 <标签>.xknot.si。只在本机访问时留空；接子域后就填中枢签发的那一个。",
+    desc: "xknot.si 签发的二级子域，形如 <标签>.xknot.si。内网阶段留空；公网入口开通后填签发的那一个，并让 KNOT_PUBLIC_ORIGIN 指向它。",
     example: "example.xknot.si",
+  },
+  {
+    key: "KNOT_STATION_SLUG",
+    group: "federation",
+    type: "string",
+    default: "",
+    pattern: /^(?=.{2,63}$)(?!.*--)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/,
+    desc: "准备登记到联邦的站点门牌/slug，决定 https://<slug>.xknot.si 和目录身份；创建后不可改。留空时入口申请提示会默认取站点目录名。",
+    example: "taiwan",
+  },
+  {
+    key: "KNOT_OWNER_EMAIL",
+    group: "federation",
+    type: "email",
+    default: "",
+    desc: "AgentMail Owner 登录邮箱。准备登记联邦目录时部署前填写；只做内网部署可以留空。部署脚本不会登录、创建或转移 Owner。",
+    example: "owner@example.com",
+  },
+  {
+    key: "KNOT_MANAGER_AGENT_EMAIL",
+    group: "federation",
+    type: "email",
+    default: "",
+    desc: "管理 Agent 的邮箱，必须已存在、属于上面的 Owner 且为 active；当前 AgentMail 用户名要求 7-64 位。部署不会自动创建它。",
+    example: "example-station@xknot.si",
   },
   {
     key: "KNOT_HUB_ORIGIN",
@@ -104,7 +130,7 @@ const SITE_KEYS = [
     group: "site",
     type: "string",
     default: "127.0.0.1",
-    desc: "Backend 绑定地址。本机与入口回源都只走本机，保持 127.0.0.1；要让同一内网的机器打开管理后台 /admin，站点把它设为 0.0.0.0。",
+    desc: "Backend 绑定地址。内网阶段设为 0.0.0.0（或对应网卡地址）让同一内网的设备访问；只在本机用可保留 127.0.0.1。公网入口回源仍走本机。",
   },
   {
     key: "KNOT_SESSION_COOKIE_NAME",
@@ -878,16 +904,36 @@ export const RULES = [
   },
 ];
 
+function normalizedHost(value) {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "");
+}
+
+function isLoopbackHost(value) {
+  const host = normalizedHost(value);
+  return host === "localhost" || host === "::1" || /^127\./.test(host);
+}
+
+// 局域网阶段只接受私有/本地地址；自有公网域名不在本仓库的发布范围内。
+function isLanOriginHost(value) {
+  const host = normalizedHost(value);
+  if (!host || isLoopbackHost(host)) return false;
+  if (host.endsWith(".local") || host.endsWith(".lan") || host.endsWith(".home.arpa")) return true;
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (v4) {
+    const [a, b, c, d] = v4.slice(1).map(Number);
+    if ([a, b, c, d].some((part) => part > 255)) return false;
+    return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+  }
+  return host.includes(":") && (host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80:"));
+}
+
 // 只在本机访问、也没有域名的站点：开发者自己跑的那种，不装备份任务是对的。
 function isLocalOnlySite(env) {
   if (!isBlank(env.KNOT_DOMAIN)) return false;
-  const origin = String(env.KNOT_PUBLIC_ORIGIN || "");
-  try {
-    const host = new URL(origin).hostname;
-    return host === "127.0.0.1" || host === "localhost" || host === "::1";
-  } catch {
-    return false;
-  }
+  return isLoopbackHost(hostOf(env.KNOT_PUBLIC_ORIGIN));
 }
 
 export const WARNINGS = [
@@ -908,6 +954,38 @@ export const WARNINGS = [
     },
     message: "附件上限不小于入口的请求体上限（52m），大文件会在 nginx 被截断。调小附件上限或分片上传。",
   },
+  {
+    id: "lan-origin-bind",
+    when: (env) =>
+      isBlank(env.KNOT_DOMAIN) &&
+      isLanOriginHost(hostOf(env.KNOT_PUBLIC_ORIGIN)) &&
+      isLoopbackHost(env.KNOT_BIND_HOST || "127.0.0.1"),
+    message: "KNOT_PUBLIC_ORIGIN 是局域网地址，但 KNOT_BIND_HOST 仍只监听本机；同一内网的设备打不开。把 KNOT_BIND_HOST 设为 0.0.0.0（或对应网卡地址）后重新部署。",
+  },
+  {
+    id: "federation-identity",
+    when: (env) => isBlank(env.KNOT_OWNER_EMAIL) !== isBlank(env.KNOT_MANAGER_AGENT_EMAIL),
+    message: "KNOT_OWNER_EMAIL 与 KNOT_MANAGER_AGENT_EMAIL 需要同时填写（仅内网使用可以都留空）。",
+  },
+  {
+    id: "manager-agent-shape",
+    when: (env) => {
+      const email = String(env.KNOT_MANAGER_AGENT_EMAIL || "").trim().toLowerCase();
+      const at = email.lastIndexOf("@");
+      return at > 0 && at < 7;
+    },
+    message: "KNOT_MANAGER_AGENT_EMAIL 的本地部分太短；当前 AgentMail Agent 用户名至少 7 位（例如 taiwan-station@xknot.si）。",
+  },
+  {
+    id: "station-slug-domain",
+    when: (env) => {
+      const slug = String(env.KNOT_STATION_SLUG || "").trim();
+      const domain = String(env.KNOT_DOMAIN || "").trim();
+      const label = domain.endsWith(".xknot.si") ? domain.slice(0, -".xknot.si".length) : "";
+      return Boolean(slug && label && slug !== label);
+    },
+    message: "KNOT_STATION_SLUG 与 KNOT_DOMAIN 的子域标签不一致；两者应当是同一个站点门牌。",
+  },
 ];
 
 // 站点文件校验：类型、必填、跨键规则、未知键。
@@ -924,8 +1002,8 @@ export function checkSite(env) {
     const message = validateValue(entry, value);
     if (message) errors.push(message);
   }
-  // 两种对外形态：只在本机，或接 xknot.si 签发的子域。实例主机是本机还是另一台机器不改变判定：
-  // 开发机同样可以领子域，「local」只说明整套系统在一台机器上。
+  // 三种对外形态：只在本机、局域网私有地址、或接 xknot.si 签发的子域。
+  // 实例主机是本机还是另一台机器不改变判定；私有地址阶段不要求域名。
   const domain = String(env.KNOT_DOMAIN || "").trim();
   const origin = String(env.KNOT_PUBLIC_ORIGIN || "").trim();
   if (domain) {
@@ -944,8 +1022,10 @@ export function checkSite(env) {
     // 只写对外地址、没写 KNOT_DOMAIN：接子域时这两项必须成对。
     if (hostOf(env.KNOT_PUBLIC_ORIGIN)?.endsWith(".xknot.si")) {
       errors.push("接子域时必须写 KNOT_DOMAIN=<标签>.xknot.si，与 KNOT_PUBLIC_ORIGIN 的主机名一致。");
-    } else if (origin && !isLocalOnlySite(env)) {
-      errors.push("不接子域时 KNOT_PUBLIC_ORIGIN 必须是 http://127.0.0.1:<端口> 或 http://localhost:<端口>；独立域名或内网公开部署属于用户改造范围。");
+    } else if (origin && !isLoopbackHost(hostOf(env.KNOT_PUBLIC_ORIGIN)) && !isLanOriginHost(hostOf(env.KNOT_PUBLIC_ORIGIN))) {
+      errors.push(
+        "不接子域时 KNOT_PUBLIC_ORIGIN 必须是本机回环地址或局域网私有地址（如 http://192.168.3.33:<端口>）；自有公网域名不在当前部署范围内。",
+      );
     }
     if (truthy(env.KNOT_TUNNEL)) {
       errors.push("不接子域时不建回源隧道；请设 KNOT_TUNNEL=0。");
