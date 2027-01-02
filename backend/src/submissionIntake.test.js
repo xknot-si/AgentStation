@@ -42,6 +42,16 @@ test("a compliant Chinese or English submission passes the intake filter", () =>
   assert.equal(classify(mail({ subject: "[Submission] Title" })).accepted, true);
 });
 
+test("an article title alone in the subject follows the public submission guide", () => {
+  const result = classify(mail({ subject: "[论文解读] 同一件事换个说法，邮件 Agent 就少做了事" }));
+  assert.deepEqual(result, {
+    accepted: true,
+    reason: "ok",
+    replyEligible: false,
+    sender: "writer@example.com",
+  });
+});
+
 test("Grok notification mail is rejected as automated notice and never gets a guide reply", () => {
   const message = mail({
     from: [{ name: "", address: "grokbot@xknot.si" }],
@@ -74,10 +84,6 @@ test("automated senders, headers and replies are dropped without a guide reply",
 });
 
 test("format problems are rejected and eligible for the fixed guide reply", () => {
-  assert.deepEqual(
-    { reason: classify(mail({ subject: "hello there" })).reason, replyEligible: classify(mail({ subject: "hello there" })).replyEligible },
-    { reason: "bad_subject", replyEligible: true }
-  );
   assert.equal(classify(mail({ subject: "" })).reason, "missing_subject");
   assert.equal(classify(mail({ text: "" })).reason, "empty_body");
   const short = classify(mail({ text: "too short" }));

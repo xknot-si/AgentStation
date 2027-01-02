@@ -145,7 +145,7 @@ test("a non-compliant email is acknowledged, audited and answered with the fixed
     messageId: "<bad-1@example.com>",
     from: [{ name: "Writer", address: "writer@example.com" }],
     to: [{ name: "", address: ADDRESS }],
-    subject: "hello there",
+    subject: "",
     text: LONG_BODY,
     attachments: [],
   };
@@ -188,7 +188,7 @@ test("a non-compliant email is acknowledged, audited and answered with the fixed
     assert.equal(guides.length, 1);
     assert.equal(guides[0].message, message);
     const insert = queries.find((query) => query.sql.includes("INSERT INTO submission_intake"));
-    assert.equal(insert.params[5], "bad_subject");
+    assert.equal(insert.params[5], "missing_subject");
     assert.equal(insert.params[6], "pending");
     const update = queries.find((query) => query.sql.includes("UPDATE submission_intake"));
     assert.deepEqual(update.params, ["audit-1", "sent"]);
@@ -214,7 +214,7 @@ test("the fixed guide is not sent again inside the sender cooldown window", asyn
     messageId: "<bad-2@example.com>",
     from: [{ name: "Writer", address: "writer@example.com" }],
     to: [{ name: "", address: ADDRESS }],
-    subject: "hello again",
+    subject: "",
     text: LONG_BODY,
     attachments: [],
   };
@@ -345,7 +345,7 @@ test("the guide reply itself has a site-wide hourly ceiling", async () => {
     messageId: "<bad-4@example.com>",
     from: [{ name: "Writer", address: "writer@example.com" }],
     to: [{ name: "", address: ADDRESS }],
-    subject: "hello yet again",
+    subject: "",
     text: LONG_BODY,
     attachments: [],
   };

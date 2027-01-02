@@ -36,6 +36,7 @@ test("llms.txt describes the site, its public endpoints, and the email-only subm
     });
     assert.match(text, /^# Example Station/m);
     assert.match(text, /Send one plain-text or HTML email to: submit@example\.com/);
+    assert.match(text, /Put the article title in the subject/);
     assert.match(text, /no user accounts or personal access tokens/i);
     assert.match(text, /Website: https:\/\/example\.com/);
     assert.match(text, /## Machine-readable endpoints/);
@@ -65,6 +66,7 @@ test("llms.txt falls back to the contact address and Chinese site locale", () =>
     writeFileSync(file, JSON.stringify(payload));
     const text = renderLlms({ profileFile: file, env: {}, publicWebOrigin: "https://example.com" });
     assert.match(text, /请把邮件发送到：owner@example\.com/);
+    assert.match(text, /主题写文章标题/);
     assert.match(text, /没有用户账号或个人访问令牌/);
     assert.match(text, /## 机器可读接口/);
     assert.match(text, /\/api\/web\/information/);

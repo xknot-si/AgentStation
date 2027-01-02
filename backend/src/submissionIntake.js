@@ -9,8 +9,6 @@ import { normalizeEmail } from "./emailAddress.js";
 // 正文最少字符数。带附件时可以更短，但正文仍不能为空。
 export const SUBMISSION_MIN_BODY_CHARS = 80;
 
-// 主题必须以“投稿”或“Submission/Submit”开头，可以带【】/[]，后面可跟分隔符和标题。
-const SUBMISSION_SUBJECT = /^\s*(?:(?:【\s*投稿\s*】|\[\s*(?:投稿|submission|submit)\s*\])\s*|(?:投稿|submission|submit)(?=$|[\s:：｜|\-—《【\[]))/i;
 const REPLY_SUBJECT = /^\s*(?:re|fw|fwd|回复|转发)\s*[:：]/i;
 const AUTOMATED_LOCAL = /^(?:mailer-daemon|postmaster|no-?reply|do-?not-?reply|donotreply|bounces?|notifications?|alerts?|newsletters?|digests?|automated?|robots?)(?:\+.*)?$/i;
 
@@ -134,7 +132,6 @@ export function classifySubmission(message, { bodyText = "", submissionAddress =
   }
 
   if (!subject) return { accepted: false, reason: "missing_subject", replyEligible: true, sender };
-  if (!SUBMISSION_SUBJECT.test(subject)) return { accepted: false, reason: "bad_subject", replyEligible: true, sender };
   if (!body) return { accepted: false, reason: "empty_body", replyEligible: true, sender };
   if (body.length < SUBMISSION_MIN_BODY_CHARS && !hasAttachment(message)) {
     return { accepted: false, reason: "body_too_short", replyEligible: true, sender };

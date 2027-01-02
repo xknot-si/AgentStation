@@ -313,8 +313,8 @@ test("the fixed submission guide states the address and format rules", () => {
   const guide = submissionGuideMessage({ site: { name: "example", mailbox: "cpswang@xknot.si" } });
   assert.equal(guide.subject, "投稿指南 / Submission guide｜example");
   assert.match(guide.text, /投稿邮箱：cpswang@xknot\.si/);
-  assert.match(guide.text, /「投稿｜」/);
-  assert.match(guide.text, /Submission:/);
+  assert.match(guide.text, /主题写文章标题/);
+  assert.match(guide.text, /article title as the subject/);
   assert.match(guide.text, /不少于 80 个字符/);
   assert.match(guide.text, /Re:\/Fwd:/);
   assert.match(guide.text, /请勿回复/);
