@@ -135,23 +135,34 @@ export async function createEmailIntel(pool, {
   const sender = emailSenderOf(submission || emailSubmissionOf(message?.detail));
   const hash = emailContentHash({ body: cleaned, imageIds, fileIds });
   const detail = submission ? { emailSubmission: submission } : {};
-  const inserted = await pool.query(
-    `INSERT INTO intel (author_name, author_email, body, content_hash, verdict, is_public, detail)
-     VALUES ($1, $2, $3, $4, 'pending', false, $5::jsonb)
-     RETURNING id`,
-    [sender.name.slice(0, 120), sender.address.slice(0, 320), cleaned, hash, JSON.stringify(detail)]
-  );
-  const id = inserted.rows[0].id;
   const ordered = [
     ...imageIds.slice(0, MAX_IMAGES),
     ...fileIds.slice(0, MAX_FILES),
   ];
-  for (let i = 0; i < ordered.length; i += 1) {
-    await pool.query(
-      `INSERT INTO intel_files (intel_id, upload_id, sort_order) VALUES ($1, $2, $3)
-       ON CONFLICT (intel_id, upload_id) DO NOTHING`,
-      [id, ordered[i], i]
+  let id = "";
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const inserted = await client.query(
+      `INSERT INTO intel (author_name, author_email, body, content_hash, verdict, is_public, detail)
+       VALUES ($1, $2, $3, $4, 'pending', false, $5::jsonb)
+       RETURNING id`,
+      [sender.name.slice(0, 120), sender.address.slice(0, 320), cleaned, hash, JSON.stringify(detail)]
     );
+    id = inserted.rows[0].id;
+    for (let i = 0; i < ordered.length; i += 1) {
+      await client.query(
+        `INSERT INTO intel_files (intel_id, upload_id, sort_order) VALUES ($1, $2, $3)
+         ON CONFLICT (intel_id, upload_id) DO NOTHING`,
+        [id, ordered[i], i]
+      );
+    }
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
   }
   if (enqueue) enqueueReview(pool, id);
   return loadPresentedIntel(pool, id);

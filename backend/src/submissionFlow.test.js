@@ -362,6 +362,42 @@ test("an unusable Editor verdict leaves the submission hidden after the repair r
   assert.deepEqual(row.rows[0], { verdict: "pending", is_public: false });
 });
 
+test("an attachment-link failure rolls the whole intel insert back", { skip }, async () => {
+  await resetDb();
+  const upload = await pool.query(
+    `INSERT INTO uploads (storage_name, mime, original_name) VALUES ('flow-test.png', 'image/png', 'flow-test.png') RETURNING id`
+  );
+  await pool.query(`
+    CREATE OR REPLACE FUNCTION flow_fail_intel_files() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      RAISE EXCEPTION 'flow_boom';
+    END
+    $$
+  `);
+  await pool.query(`CREATE TRIGGER flow_fail_intel_files BEFORE INSERT ON intel_files FOR EACH ROW EXECUTE FUNCTION flow_fail_intel_files()`);
+  try {
+    await assert.rejects(
+      () =>
+        createEmailIntel(pool, {
+          message: { from: [{ name: "Flow Author", address: "author@example.com" }] },
+          body: "# Atomic\n\nThe intel row and its attachment links must commit together.",
+          imageIds: [upload.rows[0].id],
+          submission: {
+            from: { name: "Flow Author", address: "author@example.com" },
+            subject: "Atomic",
+            messageKey: "<atomic@example.com>",
+          },
+          enqueue: false,
+        }),
+      /flow_boom/
+    );
+    assert.equal((await pool.query(`SELECT count(*)::int AS n FROM intel`)).rows[0].n, 0);
+  } finally {
+    await pool.query(`DROP TRIGGER IF EXISTS flow_fail_intel_files ON intel_files`);
+    await pool.query(`DROP FUNCTION IF EXISTS flow_fail_intel_files()`);
+  }
+});
+
 test("a pending review is picked up again and published on startup", { skip }, async () => {
   await resetDb();
   const intel = await createEmailIntel(pool, {

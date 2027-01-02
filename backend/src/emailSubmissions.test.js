@@ -211,7 +211,7 @@ test("a post failure without any persisted intel is still recorded as failed", a
     async query(sql, params) {
       calls.push({ sql, params });
       if (sql.includes("SELECT id, status FROM email_submissions")) return { rows: [] };
-      if (sql.includes("INSERT INTO email_submissions")) return { rows: [{ id: "sub-failed" }] };
+      if (sql.includes("INSERT INTO email_submissions")) return { rows: [{ id: "sub-failed", attempts: 3 }] };
       if (sql.includes("detail->'emailSubmission'->>'messageKey' = $1")) return { rows: [] };
       if (sql.includes("UPDATE email_submissions SET status = 'failed'")) return { rowCount: 1 };
       throw new Error(`unexpected query: ${sql}`);
@@ -254,6 +254,154 @@ test("a post failure without any persisted intel is still recorded as failed", a
     assert.equal(result.failed, 1);
     assert.equal(marked, 1);
     assert.ok(calls.some((call) => call.sql.includes("SET status = 'failed'")));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an early ingestion failure stays unread for a bounded retry", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "knot-email-"));
+  const queries = [];
+  let marked = 0;
+  const pool = {
+    async query(sql, params) {
+      queries.push({ sql, params });
+      if (sql.includes("SELECT id, status FROM email_submissions")) return { rows: [] };
+      if (sql.includes("INSERT INTO email_submissions")) return { rows: [{ id: "sub-retry", attempts: 1 }] };
+      if (sql.includes("detail->'emailSubmission'->>'messageKey' = $1")) return { rows: [] };
+      if (sql.includes("UPDATE email_submissions SET last_error")) return { rowCount: 1 };
+      throw new Error(`unexpected query: ${sql}`);
+    },
+  };
+  const message = {
+    messageId: "<retry@example.com>",
+    from: [{ name: "Writer", address: "writer@example.com" }],
+    to: [{ name: "", address: ADDRESS }],
+    subject: "A temporary storage failure",
+    text: LONG_BODY,
+    attachments: [],
+  };
+  const mail = {
+    imapReady: true,
+    async listMessages() {
+      return [{ uid: 11, messageId: "<retry@example.com>" }];
+    },
+    async readMessage() {
+      return message;
+    },
+    async markSeen() {
+      marked += 1;
+    },
+  };
+  try {
+    const result = await runEmailSubmissionCycle(pool, {
+      mail,
+      uploadDir: dir,
+      log: () => {},
+      env: {},
+      submissionAddress: ADDRESS,
+      blockedSenders: [],
+      limits: NO_LIMITS,
+      post: async () => {
+        throw new Error("temporary_database_error");
+      },
+    });
+    assert.equal(result.failed, 1);
+    assert.equal(marked, 0, "a retryable failure must stay leased/unread for the next attempt");
+    assert.ok(queries.some((query) => query.sql.includes("UPDATE email_submissions SET last_error")));
+    assert.ok(!queries.some((query) => query.sql.includes("SET status = 'failed'")));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a read failure leaves the mail unacknowledged instead of deleting it", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "knot-email-"));
+  let marked = 0;
+  const pool = {
+    async query(sql) {
+      if (sql.includes("SELECT id, status FROM email_submissions")) return { rows: [] };
+      throw new Error(`unexpected query: ${sql}`);
+    },
+  };
+  const mail = {
+    imapReady: true,
+    async listMessages() {
+      return [{ uid: 12, messageId: "<read-error@example.com>" }];
+    },
+    async readMessage() {
+      throw new Error("temporary_read_error");
+    },
+    async markSeen() {
+      marked += 1;
+    },
+  };
+  try {
+    const result = await runEmailSubmissionCycle(pool, {
+      mail,
+      uploadDir: dir,
+      log: () => {},
+      env: {},
+      submissionAddress: ADDRESS,
+      blockedSenders: [],
+      limits: NO_LIMITS,
+    });
+    assert.equal(result.failed, 1);
+    assert.equal(marked, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a failed rejection audit cannot bypass the guide limits", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "knot-email-"));
+  let marked = 0;
+  let guideCalls = 0;
+  const pool = {
+    async query(sql) {
+      if (sql.includes("SELECT id, status FROM email_submissions")) return { rows: [] };
+      if (sql.includes("INSERT INTO submission_intake")) throw new Error("audit_write_failed");
+      throw new Error(`unexpected query: ${sql}`);
+    },
+  };
+  const message = {
+    messageId: "<no-subject@example.com>",
+    from: [{ name: "Writer", address: "writer@example.com" }],
+    to: [{ name: "", address: ADDRESS }],
+    subject: "",
+    text: LONG_BODY,
+    attachments: [],
+  };
+  const mail = {
+    imapReady: true,
+    async listMessages() {
+      return [{ uid: 13, messageId: "<no-subject@example.com>" }];
+    },
+    async readMessage() {
+      return message;
+    },
+    async markSeen() {
+      marked += 1;
+    },
+  };
+  try {
+    const result = await runEmailSubmissionCycle(pool, {
+      mail,
+      uploadDir: dir,
+      log: () => {},
+      env: {},
+      submissionAddress: ADDRESS,
+      blockedSenders: [],
+      limits: { senderHourly: 0, senderDaily: 0, globalHourly: 0, guideCooldownSeconds: 0, guideHourly: 0 },
+      sendGuide: async () => {
+        guideCalls += 1;
+        return { status: "sent" };
+      },
+    });
+    assert.equal(result.rejected, 1);
+    assert.equal(result.guideSent, 0);
+    assert.equal(guideCalls, 0);
+    assert.equal(marked, 1);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

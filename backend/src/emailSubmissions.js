@@ -9,7 +9,8 @@
 // 和超限来信都直接丢弃，不回指南，避免回信风暴和 Agent token 浪费。
 //
 // 去重靠邮件的 Message-ID（没有时用 uid/发件人/日期/主题/大小的摘要），记在
-// email_submissions。处理成功或失败都会记下来并标已读，错误不会让同一封信无限重试。
+// email_submissions。入库瞬时失败最多重试 3 次，读信失败先不 ack；最终成功或
+// 最终失败才标已读，既不静默丢信，也不会让一封坏信无限重试。
 // 图片与可下载附件走 HTTP 上传同一套 storeUploadedFile：类型、尺寸、配额都不另写一份。
 
 import { createHash } from "node:crypto";
@@ -29,6 +30,7 @@ import { sendSubmissionGuide, submissionMailboxAddress, syncSubmissionReplyDeliv
 
 // 一次轮询最多读几封。没处理完的仍是未读，下一次接着拿；不要一口气把邮箱拉空。
 export const EMAIL_SUBMISSION_LIMIT = 20;
+const MAX_SUBMISSION_ATTEMPTS = 3;
 const REPLY_DELIVERY_SYNC_MS = 5 * 60 * 1000;
 const EMAIL_BODY_MAX = 200_000;
 const IMAGE_EXT = /\.(jpe?g|png|webp|gif|avif|bmp)$/i;
@@ -429,7 +431,7 @@ async function recordSubmissionRejection(pool, {
       `INSERT INTO submission_intake
          (message_key, mailbox, from_address, subject, size_bytes, reason, guide_status)
        VALUES ($1, $2, $3, $4, $5, $6, $7)
-       RETURNING id`,
+       RETURNING id, attempts`,
       [
         String(messageKey || "").slice(0, 512),
         mailbox,
@@ -442,6 +444,8 @@ async function recordSubmissionRejection(pool, {
     );
     auditId = inserted.rows?.[0]?.id || null;
   } catch (error) {
+    canSendGuide = false;
+    guideStatus = "audit_failed";
     log(`邮件投稿：拦截记录写入失败（${codeOf(error)}）`);
   }
   let guideSent = false;
@@ -547,7 +551,8 @@ export async function runEmailSubmissionCycle(
     } catch (error) {
       result.failed += 1;
       log(`邮件投稿：读取邮件失败（${codeOf(error)}）`);
-      await markSeen(summary.uid);
+      // 读信是瞬时故障的高发点。先不 ack，等租约到期/下一轮再试；
+      // 否则正文和附件会被永久删除，管理员也看不到失败记录。
       continue;
     }
     if (!message) {
@@ -590,6 +595,7 @@ export async function runEmailSubmissionCycle(
       continue;
     }
     const id = claimed.rows[0].id;
+    const attempts = Math.max(1, Number(claimed.rows[0].attempts) || 1);
     try {
       // 上一次进程可能在 intel 已写入、email_submissions 尚未标 posted 时退出。
       // 同一 message_key 已经有 intel 时只补关联并重新排队，不再生成第二条。
@@ -661,6 +667,15 @@ export async function runEmailSubmissionCycle(
         await markSeen(summary.uid);
         result.posted += 1;
         log(`邮件投稿：邮件已入库但返回失败，已恢复待审记录 ${recovered}（${codeOf(error)}）`);
+        continue;
+      }
+      if (attempts < MAX_SUBMISSION_ATTEMPTS) {
+        await pool.query(
+          `UPDATE email_submissions SET last_error = $2, updated_at = now() WHERE id = $1`,
+          [id, codeOf(error)]
+        );
+        result.failed += 1;
+        log(`邮件投稿：第 ${attempts}/${MAX_SUBMISSION_ATTEMPTS} 次入库失败，保留未读稍后重试（${codeOf(error)}）`);
         continue;
       }
       await pool.query(
