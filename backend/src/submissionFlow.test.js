@@ -362,6 +362,63 @@ test("an unusable Editor verdict leaves the submission hidden after the repair r
   assert.deepEqual(row.rows[0], { verdict: "pending", is_public: false });
 });
 
+test("ingestion retries increment in the real database and only the final failure is acknowledged", { skip }, async () => {
+  await resetDb();
+  const { mail, acked } = fixture({ subject: "Retry me", messageId: "<retry-sql@example.com>" });
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const result = await runEmailSubmissionCycle(pool, {
+      mail,
+      uploadDir: path.join(root, "uploads"),
+      env: {},
+      submissionAddress: ADDRESS,
+      blockedSenders: [],
+      limits: NO_LIMITS,
+      post: async () => {
+        throw new Error("temporary_database_error");
+      },
+    });
+    assert.equal(result.failed, 1);
+    const row = await pool.query(`SELECT status, attempts, last_error FROM email_submissions WHERE message_key = $1`, [
+      "<retry-sql@example.com>",
+    ]);
+    assert.equal(row.rows[0].attempts, attempt);
+    assert.equal(row.rows[0].last_error, "temporary_database_error");
+    assert.equal(row.rows[0].status, attempt < 3 ? "received" : "failed");
+    assert.equal(acked.length, attempt < 3 ? 0 : 1);
+  }
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM intel`)).rows[0].n, 0);
+});
+
+test("a rejected email writes the real intake audit and records the guide status", { skip }, async () => {
+  await resetDb();
+  const { mail, acked } = fixture({ subject: "", messageId: "<audit-sql@example.com>" });
+  let guides = 0;
+  const result = await runEmailSubmissionCycle(pool, {
+    mail,
+    uploadDir: path.join(root, "uploads"),
+    env: {},
+    submissionAddress: ADDRESS,
+    blockedSenders: [],
+    limits: NO_LIMITS,
+    sendGuide: async () => {
+      guides += 1;
+      return { status: "sent" };
+    },
+  });
+  assert.equal(result.rejected, 1);
+  assert.equal(result.guideSent, 1);
+  assert.equal(guides, 1);
+  assert.deepEqual(acked, ["<audit-sql@example.com>"]);
+  const audit = await pool.query(`SELECT message_key, reason, guide_status, from_address, subject FROM submission_intake`);
+  assert.deepEqual(audit.rows[0], {
+    message_key: "<audit-sql@example.com>",
+    reason: "missing_subject",
+    guide_status: "sent",
+    from_address: "author@example.com",
+    subject: "",
+  });
+});
+
 test("an attachment-link failure rolls the whole intel insert back", { skip }, async () => {
   await resetDb();
   const upload = await pool.query(

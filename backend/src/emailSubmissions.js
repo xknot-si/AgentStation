@@ -431,7 +431,7 @@ async function recordSubmissionRejection(pool, {
       `INSERT INTO submission_intake
          (message_key, mailbox, from_address, subject, size_bytes, reason, guide_status)
        VALUES ($1, $2, $3, $4, $5, $6, $7)
-       RETURNING id, attempts`,
+       RETURNING id`,
       [
         String(messageKey || "").slice(0, 512),
         mailbox,
@@ -586,7 +586,7 @@ export async function runEmailSubmissionCycle(
        ON CONFLICT (message_key) DO UPDATE
          SET attempts = email_submissions.attempts + 1, updated_at = now()
          WHERE email_submissions.status = 'received'
-       RETURNING id`,
+       RETURNING id, attempts`,
       [key, mailbox, String(message.from?.[0]?.address || ""), String(message.subject || "").slice(0, 500)]
     );
     if (!claimed.rows[0]) {
