@@ -407,7 +407,13 @@ knot_install_launchd() {
     attempt=$((attempt + 1))
     sleep 1
   done
-  launchctl kickstart -k "$domain/$label" 2>/dev/null || true
+  # RunAtLoad=false 的单元（每日备份、GC、OpenClaw 巡检）不能在「装的时候」被
+  # 无条件唤醒：否则每次部署都会多一份备份，或者与部署自己正在做的 OpenClaw
+  # 同步并发。需要立即跑的调用方（例如 timer 模式下的 OpenClaw 同步）会自己
+  # kickstart；常驻与即启单元仍在这里拉起。
+  if grep -A1 '<key>RunAtLoad</key>' "$dest" | grep -q '<true/>'; then
+    launchctl kickstart -k "$domain/$label" 2>/dev/null || true
+  fi
 }
 
 knot_bootout_launchd() {
