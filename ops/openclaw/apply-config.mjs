@@ -2,6 +2,7 @@
 // The Editor Agent reviews submissions; the Translation Agent translates public cards on demand.
 
 import { chmod, copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,6 +14,17 @@ const configPath = path.join(stateDir, "openclaw.json");
 const snapshotPath = path.join(stateDir, "knot-config-snapshot.json");
 const promptFiles = ["IDENTITY.md", "SOUL.md", "USER.md", "AGENTS.md"];
 const identityLabels = new Set(["name", "creature", "vibe", "emoji", "avatar", "theme"]);
+const agentMailMcpModes = new Set(["readonly", "full"]);
+
+function currentRelease() {
+  try {
+    const build = JSON.parse(readFileSync(path.join(root, "..", "..", "BUILD.json"), "utf8"));
+    if (build?.release) return String(build.release);
+  } catch {
+    // Source checkout or an incomplete build: the path still distinguishes releases.
+  }
+  return path.basename(path.resolve(root, "..", ".."));
+}
 
 export function promptBody(text) {
   return String(text).replace(/^\uFEFF/, "").replace(/^#[^\n]*\n?/, "").trim();
@@ -73,6 +85,59 @@ export function skillSources(names) {
 
 export function toolSources(names) {
   return names.filter((name) => isCommand(name) || (name.endsWith(".mjs") && !name.endsWith(".test.mjs")));
+}
+
+// The gateway-level AgentMail MCP entry. It only contains non-secret launch
+// metadata: the wrapper reads the token from platform.env at process start.
+// mode === undefined leaves an existing entry alone; "off" removes the entry
+// managed under the fixed name "agentmail".
+export function agentMailMcpEntry({ mode, site, deployRoot, publicOrigin } = {}) {
+  if (mode === undefined || mode === null || mode === "") return undefined;
+  const normalized = String(mode).trim().toLowerCase();
+  if (normalized === "off") return null;
+  if (!agentMailMcpModes.has(normalized)) {
+    throw new Error(`unsupported KNOT_AGENTMAIL_MCP mode: ${mode}`);
+  }
+  if (!site || !deployRoot) throw new Error("AgentMail MCP requires KNOT_SITE and KNOT_DEPLOY_ROOT");
+  return {
+    command: path.join(deployRoot, "current", "ops", "scripts", "run-agentmail-mcp.sh"),
+    enabled: true,
+    env: {
+      KNOT_SITE: site,
+      KNOT_DEPLOY_ROOT: deployRoot,
+      AGENTMAIL_MCP_MODE: normalized,
+      AGENTMAIL_STATION_NAME: site,
+      ...(publicOrigin ? { AGENTMAIL_STATION_ORIGIN: publicOrigin } : {}),
+      AGENTMAIL_MCP_RELEASE: currentRelease(),
+    },
+  };
+}
+
+export function patchAgentMailMcp(config, options = {}) {
+  const entry = agentMailMcpEntry(options);
+  if (entry === undefined) return config;
+  const next = structuredClone(config);
+  if (entry === null) {
+    if (next.mcp && typeof next.mcp === "object" && !Array.isArray(next.mcp)) {
+      const servers = next.mcp.servers;
+      if (servers && typeof servers === "object" && !Array.isArray(servers)) {
+        delete servers.agentmail;
+        if (Object.keys(servers).length === 0) delete next.mcp.servers;
+      }
+      if (Object.keys(next.mcp).length === 0) delete next.mcp;
+    }
+    return next;
+  }
+  if (next.mcp === undefined) next.mcp = {};
+  if (!next.mcp || typeof next.mcp !== "object" || Array.isArray(next.mcp)) {
+    throw new Error("openclaw.json: mcp must be an object");
+  }
+  if (next.mcp.servers === undefined) next.mcp.servers = {};
+  if (!next.mcp.servers || typeof next.mcp.servers !== "object" || Array.isArray(next.mcp.servers)) {
+    throw new Error("openclaw.json: mcp.servers must be an object");
+  }
+  next.mcp.servers.agentmail = entry;
+  return next;
 }
 
 export function patchConfig(config, manifest) {
@@ -205,6 +270,12 @@ async function sync() {
   const before = JSON.stringify(await readConfig(), null, 2);
   let config = await restore(JSON.parse(before));
   config = patchConfig(config, manifest);
+  config = patchAgentMailMcp(config, {
+    mode: process.env.KNOT_AGENTMAIL_MCP,
+    site: process.env.KNOT_SITE,
+    deployRoot: process.env.KNOT_DEPLOY_ROOT,
+    publicOrigin: process.env.KNOT_PUBLIC_ORIGIN,
+  });
   const after = JSON.stringify(config, null, 2);
   const configChanged = after !== before;
   if (configChanged) await writeConfig(config);

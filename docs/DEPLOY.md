@@ -86,6 +86,18 @@ OpenClaw 本身不提供模型。安装后还要配置模型 provider 与凭据�
 
 Editor Agent 默认使用 `knot-editor`（由 `OPENCLAW_EDITOR_AGENT` 指定）；旧的 `OPENCLAW_INTEL_AGENT` 已废弃，部署时会自动从 `platform.env` 清掉。Translation Agent 默认使用 `knot-translate`（由 `OPENCLAW_TRANSLATE_AGENT` 指定）。
 
+### 统一的 AgentMail MCP
+
+OpenClaw Gateway 可以挂载一个 `agentmail` MCP，所有 Agent 和后续子 Agent 共用同一连接，不要为每个 Agent 单独复制配置。`platform.env` 的 `KNOT_AGENTMAIL_MCP` 控制：
+
+- `off`（默认）：不挂载；部署同步时移除由本功能管理的 `mcp.servers.agentmail`。
+- `readonly`：只暴露身份、Receipts、事件、联系人、群组和发信前检查；不暴露取信、确认和发信。
+- `full`：额外暴露 `pull_messages`、`ack_message`、`renew_lease`、`send_message` 和联系人写入。
+
+启用时 `ensure-openclaw.sh` 在 OpenClaw 的 gateway 级 `mcp.servers.agentmail` 写入启动器和非机密站点上下文；`ops/scripts/run-agentmail-mcp.sh` 启动时从 `platform.env` 读取 AgentMail API Key，凭据不进入 OpenClaw 配置或命令行。修改模式后重新部署或重跑 `ensure-openclaw.sh` 使配置生效，工具和协议细节见 [`ops/agentmail-mcp/README.md`](../ops/agentmail-mcp/README.md)。
+
+**邮箱边界**：AgentMail v1 的 `pull_messages` 会把待取邮件租走，`ack_message` 会删除已确认的正文和附件。AgentStation 的投稿邮箱由 Backend 独占消费，因此这种站点只能先使用 `readonly`；不要把同一投稿邮箱同时以 `full` 模式交给 Agent 和 Backend 轮询。`full` 只用于单一消费者的专用邮箱，或等邮箱取信权集中到一个服务之后再启用。
+
 ## 5. 外网访问与联邦登记（LAN READY 之后，可选）
 
 LAN READY 之后可以只保留内网，也可以选择外网访问方式。外网访问与联邦目录登记是两件独立的事：
