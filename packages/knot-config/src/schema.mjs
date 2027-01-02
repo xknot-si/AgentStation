@@ -385,7 +385,7 @@ const PLATFORM_KEYS = [
     type: "path",
     default: "",
     computed: true,
-    desc: "由部署脚本写入：这台机器上 Node 22+ 的绝对路径。launchd 不跑登录 shell，PATH 里常常没有 /opt/homebrew/bin；服务启动脚本按它找 node，不去猜 PATH。换 node 版本后重新部署一次即可。",
+    desc: "由部署脚本写入：这台机器上受支持 Node（OpenClaw 要求 24.16+ 的 24.x 或 26.1+，不含 25）的绝对路径。launchd 不跑登录 shell，PATH 里常常没有 /opt/homebrew/bin；服务启动脚本按它找 node，并把它的目录放到子进程 PATH 最前面。换 node 版本后重新部署一次即可。",
   },
   {
     key: "KNOT_AGENT_ENV_DIR",
@@ -661,7 +661,7 @@ const PLATFORM_KEYS = [
     type: "string",
     default: "",
     secret: true,
-    desc: "内网管理接口 /api/admin 和管理后台 /admin 的令牌。由 ensure-openclaw.sh 写入，运维不要手改。",
+    desc: "内网管理接口 /api/admin 和管理后台 /admin 的令牌。首次写 platform.env 时由部署脚本随机生成并写入；之后沿用实例上的值，可在 platform.env 里轮换。",
   },
   {
     key: "KNOT_ADMIN_ORIGIN",

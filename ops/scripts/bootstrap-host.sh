@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# 把一台新 macOS 补到「Knot 能装」的状态：Node 22+ 与 PostgreSQL 16 的二进制。
+# 把一台新 macOS 补到「Knot 能装」的状态：Node 24.16+（或 26.1+）与 PostgreSQL 16 的二进制。
 #
 # 默认只打印计划，加 --yes 才动手。它只做两件事：
-#   1. 没有 22+ 的 node 时装 node@22（brew keg-only，不会顶掉机器上已有的 node）；
+#   1. 没有受支持的 node 时装 node@24（brew keg-only，不会顶掉机器上已有的 node）；
 #   2. KNOT_PG_BIN 下没有 initdb 时装 postgresql@16（同样 keg-only）。
 #
 # 它明确不做的事，都是有代价才划出来的：
@@ -148,7 +148,7 @@ fi
 if (( DO_IT == 0 )); then
   echo
   echo "计划（还没动手）："
-  (( need_node == 1 )) && plan "${BREW} install node@22"
+  (( need_node == 1 )) && plan "${BREW} install node@24"
   (( need_pg == 1 )) && plan "${BREW} install postgresql@16"
   echo
   echo "不改的东西：brew 的常驻服务、数据目录、端口、site.env、LaunchAgent 都不碰；"
@@ -159,8 +159,8 @@ if (( DO_IT == 0 )); then
 fi
 
 if (( need_node == 1 )); then
-  say "install node@22"
-  "$BREW" install node@22
+  say "install node@24"
+  "$BREW" install node@24
 fi
 if (( need_pg == 1 )); then
   say "install postgresql@16"

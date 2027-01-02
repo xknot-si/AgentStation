@@ -10,6 +10,7 @@
 // federation joining and documentation generation are no longer part of the tool.
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { invokedDirectly } from "./lib/main-module.mjs";
@@ -196,7 +197,13 @@ function cmdEnv(argv) {
       console.error(`警告：platform.env 里的 XKnot 接入项已迁到 ${path.relative(DEPLOY, joinPath)}。`);
     }
   }
-  const text = existsSync(outPath) ? updateEnvText(base, { ...always, ...seeds }) : base;
+  let text = existsSync(outPath) ? updateEnvText(base, { ...always, ...seeds }) : base;
+  // /admin 的令牌必须有值才能使用；站点配置里不允许放平台键，建站工具也不再
+  // 生成模板，所以首次写运行时配置时在这里生成一次，之后沿用实例上那一份。
+  if (isBlank(parseEnv(text).KNOT_ADMIN_TOKEN)) {
+    text = updateEnvText(text, { KNOT_ADMIN_TOKEN: randomBytes(24).toString("hex") });
+    console.error(`警告：已生成 KNOT_ADMIN_TOKEN → ${path.relative(DEPLOY, outPath)}（/admin 需要它，从实例主机读取）。`);
+  }
   writeOut(outPath, text, 0o600);
   return 0;
 }

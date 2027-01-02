@@ -20,7 +20,9 @@ venv/
 *.bak-*
 
 # Private site configuration. Real site directories must never be committed.
-sites/
+# sites/_template is the only tracked directory and contains no secrets.
+sites/*
+!sites/_template/
 *.local.env
 .env
 .env.*

@@ -4,9 +4,9 @@
 # 这里不做构建：不跑 npm ci，不跑 vite build。构建在开发机做（ops/scripts/build.sh），
 # 产物是一个 tar.gz，解包后就是一个可运行的代码目录。
 #
-# 动手之前先过主机门禁（平台、基础工具、Node 22+、数据库）：缺什么就停下并给一行
+# 动手之前先过主机门禁（平台、基础工具、OpenClaw 能用的 Node、数据库）：缺什么就停下并给一行
 # 能照做的命令，不等到停完服务、切完 current 才失败。门禁只检查、不装包；加
-# --bootstrap 才让它调 ops/scripts/bootstrap-host.sh 装 Node 22+ 与 postgresql@16
+# --bootstrap 才让它调 ops/scripts/bootstrap-host.sh 装 Node 24 与 postgresql@16
 # （只装 brew 包：不建库、不改端口、不装系统服务），装完复检一次。
 #
 # 目录布局（部署根 = KNOT_DEPLOY_DIR）：
@@ -133,7 +133,7 @@ knot_gate() {
   fi
   if [[ "$DRY_RUN" == 1 ]]; then
     echo
-    echo "dry-run：加 --bootstrap 会先装 Node 22+ / postgresql@16，再复检一次。"
+    echo "dry-run：加 --bootstrap 会先装 Node 24 / postgresql@16，再复检一次。"
     return 1
   fi
   echo
@@ -818,4 +818,6 @@ else
 fi
 echo "    版本 $REL_VERSION ($REL_COMMIT)  $REL_NAME"
 echo "    本机 http://127.0.0.1:$KNOT_PORT"
-[[ -n "$PREV_TARGET" ]] && echo "    回滚 $KNOT_DEPLOY_ROOT/current/ops/scripts/rollback.sh --site $KNOT_SITE"
+if [[ -n "$PREV_TARGET" ]]; then
+  echo "    回滚 $KNOT_DEPLOY_ROOT/current/ops/scripts/rollback.sh --site $KNOT_SITE"
+fi

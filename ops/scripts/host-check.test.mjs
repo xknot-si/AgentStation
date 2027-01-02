@@ -9,7 +9,7 @@
 //      一次 read 会把剩下的行吃掉，表现成「脚本跑到一半就没了」。
 
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
@@ -26,6 +26,8 @@ function read(rel) {
 const DEPLOY = read("ops/scripts/deploy-site.sh");
 const HOST_CHECK = read("ops/scripts/lib/host-check.sh");
 const RUN_SERVER = read("ops/scripts/run-knot-platform.sh");
+const ENSURE_OPENCLAW = read("ops/scripts/ensure-openclaw.sh");
+const CHECK_OPENCLAW = read("ops/scripts/check-openclaw-env.mjs");
 
 test("门禁在任何写操作之前：主机 → 配置 → 数据库 → 停服务", () => {
   const host = DEPLOY.indexOf('knot_gate "主机"');
@@ -59,8 +61,71 @@ test("Node 用绝对路径，不让 launchd 去猜 PATH", () => {
   // 部署脚本把解析结果交给 config.mjs 落盘，否则运行时拿不到这个键。
   assert.match(DEPLOY, /export [^\n]*KNOT_NODE_BIN/);
   assert.match(HOST_CHECK, /export KNOT_NODE_BIN="\$best"/);
-  // 主版本门槛：22 是 sharp / 内置 fetch 都还在的语言特性线上的最低值。
-  assert.match(HOST_CHECK, /best_major >= 22/);
+  // 门槛跟随 OpenClaw 的 engines：24.16+（24.x）或 26.1+，Node 25 不支持。
+  assert.match(HOST_CHECK, /knot_node_supported/);
+  assert.match(HOST_CHECK, /major == 24/);
+  assert.match(HOST_CHECK, /major == 26/);
+  // npm / openclaw / 后端派生的子进程都以 `#!/usr/bin/env node` 找 node，
+  // keg-only 的 node@24 必须排在 brew 的默认 node 前面。
+  assert.match(RUN_SERVER, /export PATH="\$\(cd "\$\(dirname "\$KNOT_NODE_BIN"\)" && pwd\):\$PATH"/);
+  assert.match(ENSURE_OPENCLAW, /export PATH="\$NODE_DIR:\/opt\/homebrew\/bin:/);
+  assert.match(CHECK_OPENCLAW, /PATH: `\$\{NODE_DIR\}:/);
+});
+
+test("Node 支持范围与 OpenClaw 的 engines 对齐", () => {
+  const cases = [
+    ["24.15.9", false],
+    ["24.16.0", true],
+    ["24.24.0", true],
+    ["25.8.0", false],
+    ["26.0.9", false],
+    ["26.1.0", true],
+    ["27.0.0", true],
+    ["22.22.0", false],
+  ];
+  const script = [
+    `source "${APP}/ops/scripts/lib/host-check.sh"`,
+    ...cases.map(
+      ([version]) =>
+        `if knot_node_supported "${version}"; then echo "${version} yes"; else echo "${version} no"; fi`,
+    ),
+  ].join("\n");
+  const output = execFileSync("bash", ["-c", script], { encoding: "utf8" });
+  for (const [version, supported] of cases) {
+    const escaped = version.replace(/\./g, "\\.");
+    assert.match(output, new RegExp(`^${escaped} ${supported ? "yes" : "no"}$`, "m"));
+  }
+});
+
+test("Node 选择会跳过不受支持的更高版本", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "knot-node-choice-"));
+  const fake = (name, version) => {
+    const sub = path.join(dir, name);
+    mkdirSync(sub, { recursive: true });
+    const file = path.join(sub, "node");
+    writeFileSync(file, `#!/bin/sh\nprintf '%s\\n' '${version}'\n`);
+    chmodSync(file, 0o755);
+    return file;
+  };
+  const node25 = fake("node25", "25.8.0");
+  const node24 = fake("node24", "24.24.0");
+  const script = [
+    `source "${APP}/ops/scripts/lib/host-check.sh"`,
+    `knot_node_candidates() { printf '%s\\n' "${node25}" "${node24}"; }`,
+    "knot_pf_begin",
+    "knot_check_node",
+    'printf "chosen=%s\\n" "$KNOT_NODE_BIN"',
+  ].join("\n");
+  const output = execFileSync("bash", ["-c", script], { encoding: "utf8" });
+  assert.match(output, /ok\s+Node\s+v24\.24\.0/);
+  assert.match(output, new RegExp(`chosen=${node24.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+});
+
+test("全新部署没有上一版本时，脚本以 0 结束", () => {
+  // 这里曾以 `[[ -n "$PREV_TARGET" ]] && echo ...` 结束；首次安装 PREV_TARGET
+  // 为空，脚本在打印 OK 之后反而返回 1，外层 push-deploy 就跳过了最终验证。
+  assert.match(DEPLOY, /if \[\[ -n "\$PREV_TARGET" \]\]; then\n  echo "    回滚/);
+  assert.doesNotMatch(DEPLOY, /^\[\[ -n "\$PREV_TARGET" \]\] && echo/m);
 });
 
 test("非 macOS 在门禁处被拒绝，并给出 fork 的接缝", () => {
@@ -103,7 +168,7 @@ test("bootstrap 默认只打印计划，且不碰服务、数据目录与端口"
   assert.match(code, /DO_IT=0/);
   assert.match(code, /--yes\)\s*\n\s*DO_IT=1/);
   // 只装 keg-only 的 brew 包；起库、建库、设端口归部署脚本。
-  assert.match(code, /install node@22/);
+  assert.match(code, /install node@24/);
   assert.match(code, /install postgresql@16/);
   assert.doesNotMatch(code, /brew services/);
   assert.doesNotMatch(code, /^\s*(?:\S*\/)?initdb\b/m);

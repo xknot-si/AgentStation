@@ -89,6 +89,28 @@ source "$SCRIPT_DIR/lib/ssh-args.sh"
 
 knot_require KNOT_PUBLIC_ORIGIN "在 sites/$KNOT_SITE/site.env 里写 KNOT_PUBLIC_ORIGIN。"
 
+# 首次安装要带过去的站点私有文件。目标机已有就不覆盖：profile 以 /admin 的编辑为准，
+# 隧道私钥以开通 / 续期时写入的那一把为准。只接受站点目录里的单层文件名，避免
+# tunnel.env 里的路径把部署脚本引到站点目录外。
+initial_tunnel_key_name() {
+  local name="${KNOT_TUNNEL_KEY:-tunnel_ed25519}" parsed
+  if [[ -f "$KNOT_SITE_DIR/tunnel.env" ]]; then
+    parsed="$(sed -n 's/^[[:space:]]*KNOT_TUNNEL_KEY=//p' "$KNOT_SITE_DIR/tunnel.env" |
+      tail -n 1 | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//")"
+    [[ -n "$parsed" ]] && name="$parsed"
+  fi
+  case "$name" in
+    "" | "." | ".." | *[!A-Za-z0-9._-]*) return 1 ;;
+  esac
+  printf '%s' "$name"
+}
+PROFILE_SRC="$KNOT_SITE_DIR/profile.json"
+TUNNEL_KEY_NAME="$(initial_tunnel_key_name || true)"
+TUNNEL_KEY_SRC=""
+if [[ -n "$TUNNEL_KEY_NAME" && -f "$KNOT_SITE_DIR/$TUNNEL_KEY_NAME" ]]; then
+  TUNNEL_KEY_SRC="$KNOT_SITE_DIR/$TUNNEL_KEY_NAME"
+fi
+
 # KNOT_DEPLOY_SSH 留空 = 目标就是这台机器。开发者的 local 站点用它：
 # 构建后直接就地安装，不走 ssh/scp。部署根取 KNOT_DEPLOY_DIR。
 LOCAL_DEPLOY=0
@@ -142,7 +164,7 @@ if [[ "$LOCAL_DEPLOY" == 1 ]]; then
     echo "  装到    $DEPLOY_DIR/releases/$REL_NAME"
     echo "  探活    $VERIFY_URL"
     echo "  运行时  ${RUNTIME_ARG:-launchd}"
-    [[ "$BOOTSTRAP" == 1 ]] && echo "  引导    --bootstrap：门禁不过时先装 Node 22+ / postgresql@16"
+    [[ "$BOOTSTRAP" == 1 ]] && echo "  引导    --bootstrap：门禁不过时先装 Node 24 / postgresql@16"
     exit 0
   fi
 
@@ -159,6 +181,18 @@ if [[ "$LOCAL_DEPLOY" == 1 ]]; then
     if [[ -f "$KNOT_SITE_DIR/tunnel.env" && ! -f "$DEPLOY_DIR/sites/$KNOT_SITE/tunnel.env" ]]; then
       cp "$KNOT_SITE_DIR/tunnel.env" "$DEPLOY_DIR/sites/$KNOT_SITE/tunnel.env"
       chmod 600 "$DEPLOY_DIR/sites/$KNOT_SITE/tunnel.env"
+    fi
+    # 站点自述与隧道私钥也不是发布包内容。首次部署从源码站点目录带过去；
+    # 目标机已有就保留，之后由实例自己的 /admin 与开通流程维护。
+    if [[ -f "$PROFILE_SRC" && ! -f "$DEPLOY_DIR/sites/$KNOT_SITE/profile.json" ]]; then
+      echo "==> profile → 本机 $DEPLOY_DIR/sites/$KNOT_SITE/profile.json"
+      cp "$PROFILE_SRC" "$DEPLOY_DIR/sites/$KNOT_SITE/profile.json"
+      chmod 600 "$DEPLOY_DIR/sites/$KNOT_SITE/profile.json"
+    fi
+    if [[ -n "$TUNNEL_KEY_SRC" && ! -f "$DEPLOY_DIR/sites/$KNOT_SITE/$TUNNEL_KEY_NAME" ]]; then
+      echo "==> tunnel key → 本机 $DEPLOY_DIR/sites/$KNOT_SITE/$TUNNEL_KEY_NAME"
+      cp "$TUNNEL_KEY_SRC" "$DEPLOY_DIR/sites/$KNOT_SITE/$TUNNEL_KEY_NAME"
+      chmod 600 "$DEPLOY_DIR/sites/$KNOT_SITE/$TUNNEL_KEY_NAME"
     fi
   fi
   DEPLOY_ARGS=(--site "$KNOT_SITE" --deploy-root "$DEPLOY_DIR" --artifact "$ARTIFACT")
@@ -262,7 +296,7 @@ if [[ "$DRY_RUN" == 1 ]]; then
   echo "  目标    $KNOT_DEPLOY_SSH:$DEPLOY_DIR/releases/$REL_NAME"
   echo "  平台    ${TARGET_PLATFORM}（目标机）"
   echo "  运行时  ${RUNTIME_ARG:-launchd}"
-  [[ "$BOOTSTRAP" == 1 ]] && echo "  引导    --bootstrap：门禁不过时先装 Node 22+ / postgresql@16"
+  [[ "$BOOTSTRAP" == 1 ]] && echo "  引导    --bootstrap：门禁不过时先装 Node 24 / postgresql@16"
   exit 0
 fi
 
@@ -289,6 +323,25 @@ if [[ -f "$KNOT_SITE_DIR/tunnel.env" ]]; then
   else
     echo "==> site → $KNOT_DEPLOY_SSH:$DEPLOY_DIR/$REMOTE_SITE/tunnel.env"
     "${RUN_SSH[@]}" "$KNOT_DEPLOY_SSH" "install -m 600 /dev/null '$DEPLOY_DIR/$REMOTE_SITE/tunnel.env' && cat > '$DEPLOY_DIR/$REMOTE_SITE/tunnel.env'" <"$KNOT_SITE_DIR/tunnel.env"
+  fi
+fi
+
+# 站点自述与隧道私钥同样只在目标机还没有时带过去。profile 之后由实例的 /admin 编辑，
+# 私钥由开通或续期写入；用开发机上的旧副本覆盖会把活的那一份换掉。
+if [[ -f "$PROFILE_SRC" ]]; then
+  if "${RUN_SSH[@]}" "$KNOT_DEPLOY_SSH" "test -f '$DEPLOY_DIR/$REMOTE_SITE/profile.json'"; then
+    echo "==> 目标机已有 $REMOTE_SITE/profile.json，保留（以实例上的编辑为准）"
+  else
+    echo "==> profile → $KNOT_DEPLOY_SSH:$DEPLOY_DIR/$REMOTE_SITE/profile.json"
+    "${RUN_SSH[@]}" "$KNOT_DEPLOY_SSH" "install -m 600 /dev/null '$DEPLOY_DIR/$REMOTE_SITE/profile.json' && cat > '$DEPLOY_DIR/$REMOTE_SITE/profile.json'" <"$PROFILE_SRC"
+  fi
+fi
+if [[ -n "$TUNNEL_KEY_SRC" ]]; then
+  if "${RUN_SSH[@]}" "$KNOT_DEPLOY_SSH" "test -f '$DEPLOY_DIR/$REMOTE_SITE/$TUNNEL_KEY_NAME'"; then
+    echo "==> 目标机已有 $REMOTE_SITE/${TUNNEL_KEY_NAME}，保留"
+  else
+    echo "==> tunnel key → $KNOT_DEPLOY_SSH:$DEPLOY_DIR/$REMOTE_SITE/$TUNNEL_KEY_NAME"
+    "${RUN_SSH[@]}" "$KNOT_DEPLOY_SSH" "install -m 600 /dev/null '$DEPLOY_DIR/$REMOTE_SITE/$TUNNEL_KEY_NAME' && cat > '$DEPLOY_DIR/$REMOTE_SITE/$TUNNEL_KEY_NAME'" <"$TUNNEL_KEY_SRC"
   fi
 fi
 

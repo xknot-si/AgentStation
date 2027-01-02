@@ -10,8 +10,17 @@ source "$SCRIPT_DIR/lib/site-config.sh"
 knot_source_platform_env
 APPLY="$KNOT_APP_DIR/ops/openclaw/apply-config.mjs"
 NODE="${KNOT_NODE_BIN:-node}"
+NODE="$(command -v "$NODE" 2>/dev/null || true)"
+if [[ -z "$NODE" || ! -x "$NODE" ]]; then
+  echo "找不到可用的 Node.js；需要 24.16+（24.x）或 26.1+（OpenClaw 不支持 Node 25）。" >&2
+  exit 1
+fi
+# npm / openclaw 的可执行文件都以 `#!/usr/bin/env node` 开头。先把选中的 Node
+# 所在目录放到 PATH 最前，否则 keg-only 的 node@24 会被 brew 的默认 node 盖过。
+NODE_DIR="$(cd "$(dirname "$NODE")" && pwd)"
+export PATH="$NODE_DIR:/opt/homebrew/bin:/usr/local/bin:$PATH"
 NPM="npm"
-if [[ -x "$(dirname "$NODE")/npm" ]]; then NPM="$(dirname "$NODE")/npm"; fi
+if [[ -x "$NODE_DIR/npm" ]]; then NPM="$NODE_DIR/npm"; fi
 ENV_FILE="$KNOT_PLATFORM_ENV"
 STATE_DIR="${OPENCLAW_STATE_DIR:-$HOME/.openclaw}"
 PORT="${OPENCLAW_GATEWAY_PORT:-18789}"
@@ -22,10 +31,6 @@ source "$SCRIPT_DIR/lib/lock.sh"
 knot_lock "$KNOT_SITE_DIR/.ensure-openclaw.lock" "OpenClaw 同步" || exit 1
 trap knot_unlock EXIT
 
-if ! command -v "$NODE" >/dev/null 2>&1; then
-  echo "需要 Node.js 22+，找不到 ${NODE}。" >&2
-  exit 1
-fi
 if ! command -v "$NPM" >/dev/null 2>&1; then
   echo "需要 npm，找不到 ${NPM}。" >&2
   exit 1

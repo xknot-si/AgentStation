@@ -1,10 +1,10 @@
 {
   "name": "knot-platform-workspace",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "license": "Apache-2.0",
   "private": true,
   "engines": {
-    "node": ">=22"
+    "node": ">=24.16.0 <25 || >=26.1.0"
   },
   "packageManager": "npm@11.20.0",
   "type": "module",

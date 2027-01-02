@@ -109,12 +109,28 @@ knot_check_tools() {
 }
 
 # ---- Node ----
-# 只认 22+，并且要拿到一个绝对路径：launchd 不跑登录 shell，PATH 里常常只有
+# 部署的这一套包含 OpenClaw（Editor / Translation Agent 的运行时），它要求
+#   >=24.16.0 <25 || >=26.1.0
+# Node 25 是 current 版本线，不在支持范围内。AgentStation 的只读接口本身能在
+# Node 22 上运行，但一套完整的 station 需要这里的智能体，所以门槛按整套来。
+#
+# 必须拿到一个绝对路径：launchd 不跑登录 shell，PATH 里常常只有
 # /usr/bin:/bin:/usr/sbin:/sbin。/opt/homebrew/bin 是 brew 的默认位置，nvm/fnm/volta
 # 装在 home 下，也要能找得到——把路径记进 platform.env（KNOT_NODE_BIN），
 # 服务的启动脚本就是用它，而不去猜 PATH。
 knot_node_version() {
   "$1" -p 'process.versions.node' 2>/dev/null || true
+}
+
+# 与 OpenClaw package.json 的 engines.node 对齐；改 OpenClaw 最低版本时一起核对。
+knot_node_supported() {
+  local ver="$1" major minor
+  IFS=. read -r major minor _ <<<"$ver"
+  [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ ]] || return 1
+  (( major == 24 )) && (( minor >= 16 )) && return 0
+  (( major == 26 )) && (( minor >= 1 )) && return 0
+  (( major > 26 )) && return 0
+  return 1
 }
 
 knot_node_candidates() {
@@ -124,6 +140,9 @@ knot_node_candidates() {
   [[ -n "$bin" ]] && printf '%s\n' "$bin"
   for bin in \
     /opt/homebrew/bin/node \
+    /opt/homebrew/opt/node@26/bin/node \
+    /opt/homebrew/opt/node@24/bin/node \
+    /opt/homebrew/opt/node@25/bin/node \
     /opt/homebrew/opt/node@22/bin/node \
     /opt/homebrew/opt/node/bin/node \
     /usr/local/bin/node \
@@ -140,7 +159,7 @@ knot_node_candidates() {
 }
 
 knot_check_node() {
-  local bin ver major best="" best_ver="" best_major="" seen=""
+  local bin ver major minor best="" best_ver="" best_major="" best_minor="" unsupported="" seen=""
   while IFS= read -r bin; do
     [[ -n "$bin" ]] || continue
     case " $seen " in
@@ -150,27 +169,33 @@ knot_check_node() {
     [[ -x "$bin" ]] || continue
     ver="$(knot_node_version "$bin")"
     [[ -n "$ver" ]] || continue
-    major="${ver%%.*}"
-    [[ "$major" =~ ^[0-9]+$ ]] || continue
-    if [[ -z "$best_major" ]] || (( major > best_major )); then
+    IFS=. read -r major minor _ <<<"$ver"
+    [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ ]] || continue
+    if ! knot_node_supported "$ver"; then
+      [[ -n "$unsupported" ]] || unsupported="$ver"
+      continue
+    fi
+    if [[ -z "$best_major" ]] || (( major > best_major )) ||
+      ((( major == best_major )) && (( minor > best_minor ))); then
       best="$bin"
       best_ver="$ver"
       best_major="$major"
+      best_minor="$minor"
     fi
   done <<EOF
 $(knot_node_candidates)
 EOF
-  if [[ -n "$best_major" ]] && (( best_major >= 22 )); then
+  if [[ -n "$best_major" ]]; then
     export KNOT_NODE_BIN="$best"
     knot_pf_row ok "Node" "v${best_ver} ${best}"
     return 0
   fi
-  if [[ -n "$best_major" ]]; then
-    knot_pf_row fail "Node" "v${best_ver} 太旧，需要 22+：${best}" \
-      "$(knot_brew_bin) install node@22   # 或用 KNOT_NODE_BIN 指向已有的 22+"
+  if [[ -n "$unsupported" ]]; then
+    knot_pf_row fail "Node" "v${unsupported} 不受支持；需要 24.16+（24.x）或 26.1+，25 不在支持范围内" \
+      "$(knot_brew_bin) install node@24   # 或把 KNOT_NODE_BIN 指向 24.16+ / 26.1+"
   else
     knot_pf_row fail "Node" "PATH 与非交互默认位置里都找不到 node" \
-      "$(knot_brew_bin) install node@22   # 或用 KNOT_NODE_BIN 指向已有的 22+"
+      "$(knot_brew_bin) install node@24   # 或把 KNOT_NODE_BIN 指向 24.16+ / 26.1+"
   fi
   return 1
 }

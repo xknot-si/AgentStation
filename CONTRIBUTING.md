@@ -4,7 +4,7 @@
 
 ## 开发环境
 
-- Node.js 22 或更高版本
+- Node.js 24.16+（24.x）或 26.1+；OpenClaw 不支持 Node 25
 - 执行 `npm ci`
 - 执行 `npm test`
 - 前端构建：`npm run build:web`

@@ -1,0 +1,15 @@
+{
+  "formatVersion": 2,
+  "updatedAt": "2027-01-02",
+  "site": {
+    "name": "My Station",
+    "tagline": "One line about this station.",
+    "intro": "What this station is for.",
+    "owner": "",
+    "contact": "owner@example.com",
+    "region": "GLOBAL",
+    "timezone": "UTC",
+    "tags": [],
+    "locale": "zh-CN"
+  }
+}

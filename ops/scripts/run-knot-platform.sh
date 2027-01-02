@@ -22,6 +22,12 @@ set +a
 if [[ -z "${KNOT_AGENT_ENV_DIR:-}" ]]; then
   export KNOT_AGENT_ENV_DIR="$KNOT_SITE_DIR/agents"
 fi
+# openclaw 等子进程的可执行文件以 `#!/usr/bin/env node` 开头。平台自己的 node
+# 由 KNOT_NODE_BIN 给出，子进程也要先找到同一个 Node：keg-only 的 node@24
+# 不在 /opt/homebrew/bin 里，不能靠 brew 的默认 node。
+if [[ -n "${KNOT_NODE_BIN:-}" ]]; then
+  export PATH="$(cd "$(dirname "$KNOT_NODE_BIN")" && pwd):$PATH"
+fi
 # launchd 给的软限是 256；每个 HTTP 连接一个 fd，并发一过两百就是 EMFILE。
 # shellcheck source=lib/fd-limit.sh
 source "$SCRIPT_DIR/lib/fd-limit.sh"

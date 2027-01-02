@@ -8,6 +8,8 @@ import path from "node:path";
 
 // 最低版本。按 OpenClaw 的日期式版本（如 2026.10.1）逐段比较；拿不准就调高。
 const MIN_VERSION = process.env.KNOT_OPENCLAW_MIN_VERSION || "2026.10.1";
+const NODE_DIR = path.dirname(process.execPath);
+const CHILD_ENV = { ...process.env, PATH: `${NODE_DIR}:${process.env.PATH || ""}` };
 
 function warn(...args) {
   process.stderr.write(`警告：${args.join(" ")}\n`);
@@ -25,11 +27,26 @@ function compareVersions(a, b) {
   return 0;
 }
 
+// OpenClaw 2026.10.1 / 2026.12.27 的 engines.node 均为
+// >=24.16.0 <25 || >=26.1.0；Node 25 不在支持范围内。
+function nodeSupported(version) {
+  const [major, minor] = String(version).split(".").map(Number);
+  if (!Number.isInteger(major) || !Number.isInteger(minor)) return false;
+  return (major === 24 && minor >= 16) || major >= 26 && (major > 26 || minor >= 1);
+}
+
+if (!nodeSupported(process.versions.node)) {
+  warn(
+    `当前 Node v${process.versions.node} 不满足 OpenClaw 的 engines（>=24.16 <25 或 >=26.1）。` +
+      "部署脚本应选择受支持的 Node。",
+  );
+}
+
 // 1. 是否安装 + 版本
 let version = "";
 let installed = true;
 try {
-  const out = execFileSync("openclaw", ["--version"], { encoding: "utf8" }).trim();
+  const out = execFileSync("openclaw", ["--version"], { encoding: "utf8", env: CHILD_ENV }).trim();
   version = (out.match(/\d{4}\.\d+\.\d+/) || [""])[0];
 } catch {
   installed = false;

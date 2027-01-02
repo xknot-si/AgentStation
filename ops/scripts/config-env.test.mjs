@@ -74,3 +74,18 @@ test("部署脚本传了新路径时以传入值为准", async () => {
   assert.equal(result.status, 0, result.stderr);
   assert.match(await readFile(platform, "utf8"), /^KNOT_NODE_BIN=\/usr\/local\/opt\/node@22\/bin\/node$/m);
 });
+
+test("首次生成管理令牌，后续部署沿用同一个值", async () => {
+  const { root, platform } = await deployRoot(RETIRED);
+  const first = runEnv(root);
+  assert.equal(first.status, 0, first.stderr);
+  const firstText = await readFile(platform, "utf8");
+  const match = firstText.match(/^KNOT_ADMIN_TOKEN=([0-9a-f]{48})$/m);
+  assert.ok(match, "首次部署没有生成 48 位十六进制管理令牌");
+  assert.doesNotMatch(first.stderr, new RegExp(match[1]), "日志里不应出现令牌本身");
+  assert.doesNotMatch(first.stdout, new RegExp(match[1]), "日志里不应出现令牌本身");
+
+  const second = runEnv(root);
+  assert.equal(second.status, 0, second.stderr);
+  assert.match(await readFile(platform, "utf8"), new RegExp(`^KNOT_ADMIN_TOKEN=${match[1]}$`, "m"));
+});

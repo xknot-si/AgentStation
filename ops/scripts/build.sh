@@ -58,7 +58,7 @@ fail() {
   exit 1
 }
 
-[[ -n "$NODE" ]] || fail "需要 node（建议 22+）。"
+[[ -n "$NODE" ]] || fail "需要 node（24.16+ 的 24.x 或 26.1+；OpenClaw 不支持 25）。"
 command -v npm >/dev/null 2>&1 || fail "需要 npm。"
 [[ -f "$APP/backend/package.json" && -d "$APP/web" && -d "$APP/packages" ]] ||
   fail "$APP 不像 knot-platform 源码目录。请在源码目录里构建。"
