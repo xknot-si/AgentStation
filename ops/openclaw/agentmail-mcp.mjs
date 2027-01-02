@@ -4,8 +4,9 @@
 //
 // OpenClaw stores MCP server definitions at gateway scope and does not let an
 // agent choose its own HTTP Authorization header. This adapter therefore gives
-// each mailbox its own server entry and uses per-agent tool policy to expose
-// only that agent's server. The access token itself stays in the harness env
+// each Agent identity its own server entry and uses per-agent tool policy to
+// expose only that Agent's server. That connection is stable across mailbox
+// create/delete operations. The access token itself stays in the harness env
 // file and is referenced as ${ENV_NAME}; openclaw.json never contains it.
 
 import { chmod, readFile, rename, writeFile } from "node:fs/promises";

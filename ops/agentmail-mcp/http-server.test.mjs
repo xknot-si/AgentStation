@@ -1,93 +1,242 @@
 import assert from "node:assert/strict";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 
 import { createAgentMailMcpServer } from "./http-server.mjs";
 import { hashAccessToken } from "./registry.mjs";
 
-const MAIN_MCP_TOKEN = "amm_main-mcp-token";
-const EDITOR_MCP_TOKEN = "amm_editor-mcp-token";
-const MAIN_MAIL_KEY = "main-agentmail-api-key";
-const EDITOR_MAIL_KEY = "editor-agentmail-api-key";
+const ALPHA_TOKEN = "amm_alpha-mcp-token";
+const BETA_TOKEN = "amm_beta-mcp-token";
+const OWNER_SESSION = "owner-session-preview-secret";
+const READONLY_TOOLS = [
+  "get_receipt",
+  "list_contacts",
+  "list_events",
+  "list_groups",
+  "list_receipts",
+  "preflight_send",
+  "status",
+];
+const FULL_ONLY_TOOLS = [
+  "ack_message",
+  "create_contact",
+  "pull_messages",
+  "renew_lease",
+  "send_message",
+  "set_contact_status",
+  "update_contact",
+];
+const MANAGEMENT_TOOLS = ["mailbox_create", "mailbox_delete", "mailbox_get", "mailbox_update"];
 
-async function fakeAgentMail(identities) {
+function json(res, status, body, headers = {}) {
+  res.writeHead(status, { "Content-Type": "application/json", ...headers });
+  res.end(JSON.stringify(body));
+}
+
+async function fakeEnvironment({ acceptedOwnerSession = OWNER_SESSION } = {}) {
+  const agents = new Map();
+  const keys = new Map();
   const requests = [];
+  let nextId = 1;
+
   const server = http.createServer(async (req, res) => {
-    for await (const _chunk of req) {
-      // Drain the body so the client always gets a response.
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    let body = null;
+    if (raw.trim()) {
+      try {
+        body = JSON.parse(raw);
+      } catch {
+        body = raw;
+      }
     }
     const url = new URL(req.url, "http://127.0.0.1");
-    const authorization = String(req.headers.authorization || "");
-    requests.push({ method: req.method, path: url.pathname, authorization });
-    if (req.method === "GET" && url.pathname === "/v1/agent/me") {
-      const address = identities.get(authorization.replace(/^Bearer\s+/i, ""));
-      if (!address) {
-        res.writeHead(401, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: { code: "invalid_api_key", message: "Unknown AgentMail token" } }));
+    requests.push({
+      method: req.method,
+      path: url.pathname,
+      authorization: req.headers.authorization || "",
+      body,
+    });
+
+    const ownerRequest = url.pathname.startsWith("/v1/owner/");
+    if (ownerRequest) {
+      if (req.headers.authorization !== `Bearer ${acceptedOwnerSession}`) {
+        json(res, 401, { error: { code: "unauthorized", message: "invalid or expired owner session" } });
         return;
       }
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ id: `agt_${address.split("@")[0]}`, address, status: "active" }));
+      if (req.method === "GET" && url.pathname === "/v1/owner/me") {
+        json(res, 200, { id: "own_preview", email: "owner@example.test", is_admin: false });
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/v1/owner/agents") {
+        const username = String(body.username || "").trim().toLowerCase();
+        const existing = [...agents.values()].find(
+          (agent) => agent.address.toLowerCase() === `${username}@example.test`
+        );
+        if (existing) {
+          json(res, 200, { ...existing, created: false });
+          return;
+        }
+        const id = `agt_${nextId++}`;
+        const now = new Date().toISOString();
+        const agent = {
+          id,
+          owner_id: "own_preview",
+          address: `${username}@example.test`,
+          display_name: body.display_name || "",
+          status: "active",
+          public_visible: body.public_visible,
+          owner_copy: body.owner_copy,
+          avatar_url: "/v1/avatars/presets/orbit",
+          avatar_preset: "orbit",
+          created_at: now,
+          updated_at: now,
+          retired_at: null,
+          created: true,
+        };
+        const key = `mailkey_${id}`;
+        agents.set(id, agent);
+        keys.set(id, key);
+        json(res, 201, agent);
+        return;
+      }
+      const patchMatch = /^\/v1\/owner\/agents\/([^/]+)$/.exec(url.pathname);
+      if (req.method === "PATCH" && patchMatch) {
+        const agent = agents.get(decodeURIComponent(patchMatch[1]));
+        if (!agent) {
+          json(res, 404, { error: { code: "agent_not_found", message: "agent not found" } });
+          return;
+        }
+        for (const key of ["display_name", "public_visible", "owner_copy", "avatar_preset"]) {
+          if (key in body) agent[key] = body[key];
+        }
+        agent.updated_at = new Date().toISOString();
+        json(res, 200, agent);
+        return;
+      }
+      const revealMatch = /^\/v1\/owner\/agents\/([^/]+)\/keys\/reveal$/.exec(url.pathname);
+      if (req.method === "GET" && revealMatch) {
+        const agent = agents.get(decodeURIComponent(revealMatch[1]));
+        if (!agent) {
+          json(res, 404, { error: { code: "agent_not_found", message: "agent not found" } });
+          return;
+        }
+        if (agent.status !== "active") {
+          json(res, 409, { error: { code: "agent_not_active", message: "agent is not active" } });
+          return;
+        }
+        json(res, 200, { api_key: keys.get(agent.id) });
+        return;
+      }
+      const rotateMatch = /^\/v1\/owner\/agents\/([^/]+)\/keys\/rotate$/.exec(url.pathname);
+      if (req.method === "POST" && rotateMatch) {
+        const agent = agents.get(decodeURIComponent(rotateMatch[1]));
+        if (!agent || agent.status !== "active") {
+          json(res, 409, { error: { code: "agent_not_active", message: "agent is not active" } });
+          return;
+        }
+        const key = `mailkey_${agent.id}_${Date.now()}`;
+        keys.set(agent.id, key);
+        json(res, 201, { api_key: key });
+        return;
+      }
+      const retireMatch = /^\/v1\/owner\/agents\/([^/]+)\/retire$/.exec(url.pathname);
+      if (req.method === "POST" && retireMatch) {
+        const agent = agents.get(decodeURIComponent(retireMatch[1]));
+        if (!agent) {
+          json(res, 404, { error: { code: "agent_not_found", message: "agent not found" } });
+          return;
+        }
+        agent.status = "retired";
+        agent.retired_at = new Date().toISOString();
+        keys.delete(agent.id);
+        json(res, 200, agent);
+        return;
+      }
+      json(res, 404, { error: { code: "not_found", message: "not mocked" } });
       return;
     }
-    res.writeHead(404, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ error: { code: "not_found", message: "not mocked" } }));
+
+    if (req.method === "GET" && url.pathname === "/v1/agent/me") {
+      const key = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+      const entry = [...keys.entries()].find(([, value]) => value === key);
+      const agent = entry ? agents.get(entry[0]) : null;
+      if (!agent || agent.status !== "active") {
+        json(res, 401, { error: { code: "unauthorized", message: "invalid AgentMail API key" } });
+        return;
+      }
+      json(res, 200, agent);
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/v1/agent/receipts") {
+      const key = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+      if (![...keys.values()].includes(key)) {
+        json(res, 401, { error: { code: "unauthorized", message: "invalid AgentMail API key" } });
+        return;
+      }
+      json(res, 200, { items: [{ id: "rec_preview" }], next_page_token: null });
+      return;
+    }
+    json(res, 404, { error: { code: "not_found", message: "not mocked" } });
   });
+
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
+  const port = server.address().port;
   return {
-    baseUrl: `http://127.0.0.1:${address.port}`,
+    baseUrl: `http://127.0.0.1:${port}`,
     requests,
+    agents,
+    keys,
     close: () => new Promise((resolve) => server.close(resolve)),
   };
 }
 
-function configFor(apiUrl, overrides = {}) {
+function configFor({ baseUrl, stateFile, ownerSessionFile }) {
   return {
-    version: 1,
+    version: 2,
     site: "cpswang",
     stationOrigin: "https://cpswang.xknot.si",
     listen: { host: "127.0.0.1", port: 0 },
-    agentMailBaseUrl: apiUrl,
+    agentMailBaseUrl: baseUrl,
+    stateFile,
+    ownerSessionFile,
     agents: [
       {
-        id: "main",
-        label: "Main Agent",
-        mailbox: "main@example.test",
+        id: "alpha",
         mode: "readonly",
-        agentMailTokenEnv: "MAIN_AGENTMAIL_TOKEN",
-        accessTokenHashes: [hashAccessToken(MAIN_MCP_TOKEN)],
+        accessTokenHashes: [hashAccessToken(ALPHA_TOKEN)],
       },
       {
-        id: "editor",
-        mailbox: "editor@example.test",
+        id: "beta",
         mode: "full",
-        agentMailTokenEnv: "EDITOR_AGENTMAIL_TOKEN",
-        accessTokenHashes: [hashAccessToken(EDITOR_MCP_TOKEN)],
+        accessTokenHashes: [hashAccessToken(BETA_TOKEN)],
       },
     ],
-    ...overrides,
   };
 }
 
-const ENV = {
-  MAIN_AGENTMAIL_TOKEN: MAIN_MAIL_KEY,
-  EDITOR_AGENTMAIL_TOKEN: EDITOR_MAIL_KEY,
-};
-
-async function startService(t, { config, env = ENV } = {}) {
-  const api = await fakeAgentMail(new Map([
-    [MAIN_MAIL_KEY, "main@example.test"],
-    [EDITOR_MAIL_KEY, "editor@example.test"],
-  ]));
-  t.after(() => api.close());
+async function setup(t, { ownerSession = OWNER_SESSION, writeOwnerSession = true, createFileMode = 0o600 } = {}) {
+  const fake = await fakeEnvironment();
+  const dir = await mkdtemp(path.join(tmpdir(), "agentmail-http-"));
+  const stateFile = path.join(dir, "state.json");
+  const ownerSessionFile = path.join(dir, "owner.session");
+  if (writeOwnerSession) {
+    await writeFile(ownerSessionFile, ownerSession, { mode: createFileMode });
+    await chmod(ownerSessionFile, createFileMode);
+  }
   const service = createAgentMailMcpServer({
-    config: config || configFor(api.baseUrl),
-    env,
+    config: configFor({ baseUrl: fake.baseUrl, stateFile, ownerSessionFile }),
   });
-  const address = await service.start();
-  t.after(() => service.close());
-  return { api, service, port: address.port };
+  const { port } = await service.start();
+  t.after(async () => {
+    await service.close();
+    await fake.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  return { fake, dir, stateFile, ownerSessionFile, port };
 }
 
 async function request(port, pathname, { token, body, headers = {}, method = "POST" } = {}) {
@@ -102,16 +251,19 @@ async function request(port, pathname, { token, body, headers = {}, method = "PO
     body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
   });
   const text = await response.text();
-  let json = null;
-  if (text) json = JSON.parse(text);
-  return { status: response.status, headers: response.headers, text, json };
+  return { status: response.status, text, json: text ? JSON.parse(text) : null, headers: response.headers };
 }
 
-async function rpc(port, token, method, params, id = 1) {
+let nextId = 1;
+async function rpc(port, token, method, params = {}) {
   return request(port, "/mcp", {
     token,
-    body: { jsonrpc: "2.0", id, method, params },
+    body: { jsonrpc: "2.0", id: nextId++, method, params },
   });
+}
+
+async function callTool(port, token, name, args = {}) {
+  return rpc(port, token, "tools/call", { name, arguments: args });
 }
 
 async function initialize(port, token) {
@@ -122,181 +274,262 @@ async function initialize(port, token) {
   });
 }
 
-test("one HTTP service authenticates two agents and preserves distinct mailboxes", async (t) => {
-  const { api, port } = await startService(t);
+function toolNames(response) {
+  return response.json.result.tools.map((tool) => tool.name).sort();
+}
 
-  const health = await request(port, "/healthz", { method: "GET" });
-  assert.equal(health.status, 200);
-  assert.equal(health.json.ok, true);
-  assert.equal(health.json.service, "knot-agentmail-mcp");
-  assert.equal(health.text.includes("main@example.test"), false);
-  assert.equal(health.text.includes("editor@example.test"), false);
-  assert.equal(health.text.includes(MAIN_MAIL_KEY), false);
+test("an Agent can create, update, and retire only its own mailbox without changing its identity", async (t) => {
+  const { fake, stateFile, port } = await setup(t);
 
-  const unauthorized = await request(port, "/mcp", {
-    body: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },
-  });
+  const unauthorized = await rpc(port, "", "tools/list", {});
   assert.equal(unauthorized.status, 401);
+  const initializeAlpha = await initialize(port, ALPHA_TOKEN);
+  assert.match(initializeAlpha.json.result.instructions, /Authenticated Agent: alpha/);
+  assert.match(initializeAlpha.json.result.instructions, /mailbox_create/);
+  assert.match(initializeAlpha.json.result.instructions, /All tools act only on that identity/);
+  assert.ok(initializeAlpha.json.result.instructions.length < 2_000);
+  assert.equal(initializeAlpha.text.includes(OWNER_SESSION), false);
 
-  const rawApiKey = await request(port, "/mcp", {
-    token: MAIN_MAIL_KEY,
-    body: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },
+  const alphaToolsBefore = await rpc(port, ALPHA_TOKEN, "tools/list", {});
+  assert.deepEqual(toolNames(alphaToolsBefore), [...READONLY_TOOLS, ...MANAGEMENT_TOOLS].sort());
+  const betaTools = await rpc(port, BETA_TOKEN, "tools/list", {});
+  assert.deepEqual(toolNames(betaTools), [...READONLY_TOOLS, ...FULL_ONLY_TOOLS, ...MANAGEMENT_TOOLS].sort());
+  for (const tool of alphaToolsBefore.json.result.tools) {
+    assert.equal("agent_id" in (tool.inputSchema?.properties || {}), false, tool.name);
+    assert.equal("mailbox_id" in (tool.inputSchema?.properties || {}), false, tool.name);
+  }
+
+  const beforeStatus = await callTool(port, ALPHA_TOKEN, "status");
+  assert.equal(beforeStatus.json.result.structuredContent.account, null);
+  assert.equal(beforeStatus.json.result.structuredContent.mailbox, null);
+  assert.deepEqual(beforeStatus.json.result.structuredContent.context.agent, { id: "alpha", mailbox: null });
+  assert.equal(beforeStatus.json.result.structuredContent.context.mode, "readonly");
+
+  const beforeReceipts = await callTool(port, ALPHA_TOKEN, "list_receipts");
+  assert.equal(beforeReceipts.json.result.isError, true);
+  assert.equal(beforeReceipts.json.result.structuredContent.error.code, "mailbox_not_bound");
+  assert.equal(fake.requests.filter((item) => item.path.startsWith("/v1/owner/")).length, 0);
+
+  const created = await callTool(port, ALPHA_TOKEN, "mailbox_create", {
+    username: "alpha-agent",
+    display_name: "Alpha Agent",
+    idempotency_key: "idem-alpha-create",
   });
-  assert.equal(rawApiKey.status, 401);
+  assert.equal(created.json.result.isError, undefined);
+  assert.equal(created.json.result.structuredContent.mailbox.address, "alpha-agent@example.test");
+  assert.equal(created.json.result.structuredContent.mailbox.public_visible, false);
+  assert.equal(created.json.result.structuredContent.mailbox.owner_copy, false);
+  assert.equal("api_key" in created.json.result.structuredContent.mailbox, false);
+  assert.equal(created.text.includes(OWNER_SESSION), false);
+  assert.equal(created.text.includes("mailkey_"), false);
+  const createRequest = fake.requests.find((item) => item.method === "POST" && item.path === "/v1/owner/agents");
+  assert.equal(createRequest.authorization, `Bearer ${OWNER_SESSION}`);
+  assert.deepEqual(createRequest.body, {
+    username: "alpha-agent",
+    public_visible: false,
+    owner_copy: false,
+    display_name: "Alpha Agent",
+  });
+  assert.equal(fake.requests.some((item) => item.path === "/v1/owner/me"), false);
 
-  const mainInit = await initialize(port, MAIN_MCP_TOKEN);
-  assert.equal(mainInit.status, 200);
-  assert.equal(mainInit.json.result.protocolVersion, "2025-06-18");
-  assert.match(mainInit.json.result.instructions, /Bound identity: agent main \(main@example\.test\)/);
-  assert.match(mainInit.json.result.instructions, /readonly mode/);
-  assert.match(mainInit.json.result.instructions, /access token determines the bound mailbox/);
-  assert.equal(mainInit.text.includes(MAIN_MCP_TOKEN), false);
-  assert.equal(mainInit.text.includes(MAIN_MAIL_KEY), false);
+  const alphaToolsAfter = await rpc(port, ALPHA_TOKEN, "tools/list", {});
+  assert.deepEqual(toolNames(alphaToolsAfter), toolNames(alphaToolsBefore), "tool discovery stays stable");
+  const afterStatus = await callTool(port, ALPHA_TOKEN, "status");
+  assert.equal(afterStatus.json.result.structuredContent.account.address, "alpha-agent@example.test");
+  assert.equal(afterStatus.json.result.structuredContent.mailbox.address, "alpha-agent@example.test");
+  assert.deepEqual(afterStatus.json.result.structuredContent.context.agent, {
+    id: "alpha",
+    mailbox: "alpha-agent@example.test",
+  });
+  assert.equal(afterStatus.json.result.structuredContent.context.mode, "readonly");
+  const receipts = await callTool(port, ALPHA_TOKEN, "list_receipts");
+  assert.equal(receipts.json.result.isError, undefined);
+  assert.deepEqual(receipts.json.result.structuredContent.items, [{ id: "rec_preview" }]);
 
-  const mainTools = await rpc(port, MAIN_MCP_TOKEN, "tools/list", {});
-  assert.deepEqual(
-    mainTools.json.result.tools.map((tool) => tool.name).sort(),
-    ["get_receipt", "list_contacts", "list_events", "list_groups", "list_receipts", "preflight_send", "status"]
+  const state = JSON.parse(await readFile(stateFile, "utf8"));
+  assert.equal(state.agents.alpha.mailbox.api_key, "mailkey_agt_1");
+  assert.equal(state.agents.beta, undefined);
+
+  const betaCreated = await callTool(port, BETA_TOKEN, "mailbox_create", { display_name: "Beta Agent" });
+  assert.equal(betaCreated.json.result.isError, undefined);
+  const betaMailbox = betaCreated.json.result.structuredContent.mailbox;
+  assert.match(betaMailbox.address.split("@")[0], /^beta-[0-9a-f]{6}$/);
+  const betaDisplay = betaMailbox.display_name;
+  assert.equal(betaDisplay, "Beta Agent");
+
+  const injectedUpdate = await callTool(port, ALPHA_TOKEN, "mailbox_update", {
+    agent_id: "beta",
+    mailbox_id: betaMailbox.id,
+    display_name: "Alpha Renamed",
+  });
+  assert.equal(injectedUpdate.json.result.structuredContent.mailbox.display_name, "Alpha Renamed");
+  const alphaAfterUpdate = await callTool(port, ALPHA_TOKEN, "mailbox_get");
+  assert.equal(alphaAfterUpdate.json.result.structuredContent.mailbox.address, "alpha-agent@example.test");
+  const betaAfterUpdate = await callTool(port, BETA_TOKEN, "mailbox_get");
+  assert.equal(betaAfterUpdate.json.result.structuredContent.mailbox.display_name, betaDisplay);
+  const patchedIds = fake.requests
+    .filter((item) => item.method === "PATCH")
+    .map((item) => item.path.split("/").at(-1));
+  assert.deepEqual(patchedIds, ["agt_1"]);
+
+  const refusedDelete = await callTool(port, ALPHA_TOKEN, "mailbox_delete", { confirm: false });
+  assert.equal(refusedDelete.json.result.isError, true);
+  assert.equal((await callTool(port, ALPHA_TOKEN, "mailbox_get")).json.result.structuredContent.mailbox.address, "alpha-agent@example.test");
+
+  const deleted = await callTool(port, ALPHA_TOKEN, "mailbox_delete", {
+    confirm: true,
+    agent_id: "beta",
+    mailbox_id: betaMailbox.id,
+  });
+  assert.equal(deleted.json.result.isError, undefined);
+  assert.equal(deleted.json.result.structuredContent.deleted, true);
+  assert.equal(deleted.json.result.structuredContent.mailbox.status, "retired");
+  assert.equal((await callTool(port, BETA_TOKEN, "mailbox_get")).json.result.structuredContent.mailbox.id, betaMailbox.id);
+  assert.equal((await callTool(port, ALPHA_TOKEN, "mailbox_get")).json.result.structuredContent.mailbox, null);
+  assert.equal((await callTool(port, ALPHA_TOKEN, "status")).json.result.structuredContent.account, null);
+  assert.equal(
+    (await callTool(port, ALPHA_TOKEN, "list_receipts")).json.result.structuredContent.error.code,
+    "mailbox_not_bound"
   );
+  const retiredRequests = fake.requests.filter((item) => item.method === "POST" && item.path.endsWith("/retire"));
+  assert.deepEqual(retiredRequests.map((item) => item.path.split("/").at(-2)), ["agt_1"]);
 
-  const editorTools = await rpc(port, EDITOR_MCP_TOKEN, "tools/list", {});
-  assert.equal(editorTools.json.result.tools.length, 14);
-  assert.ok(editorTools.json.result.tools.some((tool) => tool.name === "pull_messages"));
-  assert.ok(editorTools.json.result.tools.some((tool) => tool.name === "send_message"));
-
-  const beforeMain = api.requests.length;
-  const mainStatus = await rpc(port, MAIN_MCP_TOKEN, "tools/call", { name: "status", arguments: {} });
-  assert.equal(mainStatus.json.result.isError, undefined);
-  assert.equal(mainStatus.json.result.structuredContent.account.address, "main@example.test");
-  assert.deepEqual(mainStatus.json.result.structuredContent.context.agent, {
-    id: "main",
-    mailbox: "main@example.test",
+  const collision = await callTool(port, ALPHA_TOKEN, "mailbox_create", {
+    username: betaMailbox.address.split("@")[0],
   });
-  assert.equal(mainStatus.json.result.structuredContent.context.mode, "readonly");
-  assert.equal(mainStatus.json.result.structuredContent.context.multiTenant, true);
-  assert.equal(api.requests.length, beforeMain + 1);
-  assert.equal(api.requests.at(-1).authorization, `Bearer ${MAIN_MAIL_KEY}`);
+  assert.equal(collision.json.result.isError, true);
+  assert.equal(collision.json.result.structuredContent.error.code, "mailbox_address_taken");
+  assert.equal((await callTool(port, BETA_TOKEN, "mailbox_get")).json.result.structuredContent.mailbox.id, betaMailbox.id);
+  assert.equal(JSON.stringify(await rpc(port, BETA_TOKEN, "tools/list", {})).includes("mailkey_"), false);
 
-  const beforeEditor = api.requests.length;
-  const editorStatus = await rpc(port, EDITOR_MCP_TOKEN, "tools/call", { name: "status", arguments: {} });
-  assert.equal(editorStatus.json.result.structuredContent.account.address, "editor@example.test");
-  assert.equal(editorStatus.json.result.structuredContent.context.agent.id, "editor");
-  assert.equal(editorStatus.json.result.structuredContent.context.mode, "full");
-  assert.equal(api.requests.length, beforeEditor + 1);
-  assert.equal(api.requests.at(-1).authorization, `Bearer ${EDITOR_MAIL_KEY}`);
+  const second = await callTool(port, ALPHA_TOKEN, "mailbox_create", { username: "alpha-again" });
+  assert.equal(second.json.result.isError, undefined);
+  assert.equal(second.json.result.structuredContent.mailbox.address, "alpha-again@example.test");
+  assert.equal((await initialize(port, ALPHA_TOKEN)).json.result.protocolVersion, "2025-06-18");
 });
 
-test("mailbox and mode cannot be selected with tool arguments or another agent's API key", async (t) => {
-  const { api, port } = await startService(t);
-  const tools = await rpc(port, MAIN_MCP_TOKEN, "tools/list", {});
-  assert.equal(tools.json.result.tools.some((tool) => tool.name === "pull_messages"), false);
+test("Owner authorization failures are explicit and a refreshed session file works without restart", async (t) => {
+  const { fake, ownerSessionFile, stateFile, port } = await setup(t, { writeOwnerSession: false });
 
-  const denied = await rpc(port, MAIN_MCP_TOKEN, "tools/call", {
-    name: "pull_messages",
-    arguments: { mailbox: "editor@example.test", limit: 1 },
-  });
-  assert.equal(denied.json.error.code, -32602);
-  assert.equal(api.requests.length, 2, "startup verification only; the disabled tool made no API call");
+  const missing = await callTool(port, ALPHA_TOKEN, "mailbox_create", { username: "needs-owner" });
+  assert.equal(missing.json.result.isError, true);
+  assert.equal(missing.json.result.structuredContent.error.code, "owner_session_unavailable");
+  assert.equal(missing.json.result.structuredContent.error.message.includes(OWNER_SESSION), false);
 
-  const before = api.requests.length;
-  const disguised = await rpc(port, MAIN_MCP_TOKEN, "tools/call", {
-    name: "status",
-    arguments: { agent_id: "editor", mailbox: "editor@example.test", mode: "full" },
-  });
-  assert.equal(disguised.json.result.structuredContent.account.address, "main@example.test");
-  assert.equal(disguised.json.result.structuredContent.context.mode, "readonly");
-  assert.equal(api.requests.length, before + 1);
-  assert.equal(api.requests.at(-1).authorization, `Bearer ${MAIN_MAIL_KEY}`);
+  await writeFile(ownerSessionFile, "wrong-owner-session", { mode: 0o600 });
+  const expired = await callTool(port, ALPHA_TOKEN, "mailbox_create", { username: "needs-owner" });
+  assert.equal(expired.json.result.isError, true);
+  assert.equal(expired.json.result.structuredContent.error.code, "owner_session_expired");
+  assert.equal(expired.json.result.structuredContent.error.message.includes("wrong-owner-session"), false);
+  assert.equal(JSON.parse(await readFile(stateFile, "utf8")).agents.alpha, undefined);
+
+  await chmod(ownerSessionFile, 0o644);
+  const publicSession = await callTool(port, ALPHA_TOKEN, "mailbox_create", { username: "needs-owner" });
+  assert.equal(publicSession.json.result.isError, true);
+  assert.equal(publicSession.json.result.structuredContent.error.code, "owner_session_unavailable");
+  assert.match(publicSession.json.result.structuredContent.error.message, /must not be readable or writable/);
+
+  await writeFile(ownerSessionFile, OWNER_SESSION, { mode: 0o600 });
+  await chmod(ownerSessionFile, 0o600);
+  const created = await callTool(port, ALPHA_TOKEN, "mailbox_create", { username: "needs-owner" });
+  assert.equal(created.json.result.isError, undefined);
+  assert.equal(created.json.result.structuredContent.mailbox.address, "needs-owner@example.test");
+  assert.equal(fake.requests.some((item) => item.authorization === `Bearer ${OWNER_SESSION}`), true);
+  assert.equal(JSON.stringify(created.json).includes(OWNER_SESSION), false);
 });
 
-test("HTTP transport covers notifications, batches, media types, origins and body limits", async (t) => {
-  const api = await fakeAgentMail(new Map([
-    [MAIN_MAIL_KEY, "main@example.test"],
-    [EDITOR_MAIL_KEY, "editor@example.test"],
-  ]));
-  t.after(() => api.close());
-  const service = createAgentMailMcpServer({
-    config: configFor(api.baseUrl, {
-      allowedOrigins: ["https://allowed.example.test"],
-      maxBodyBytes: 64 * 1024,
-    }),
-    env: ENV,
+test("the service reports AgentMail credential mismatch for state loaded at startup", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "agentmail-http-state-"));
+  const stateFile = path.join(dir, "state.json");
+  const ownerSessionFile = path.join(dir, "owner.session");
+  const fakeB = await fakeEnvironment();
+  t.after(async () => {
+    await fakeB.close();
+    await rm(dir, { recursive: true, force: true });
   });
+  await writeFile(ownerSessionFile, OWNER_SESSION, { mode: 0o600 });
+  await writeFile(
+    stateFile,
+    `${JSON.stringify({
+      version: 1,
+      agents: {
+        alpha: {
+          mailbox: {
+            id: "agt_1",
+            address: "alpha@example.test",
+            api_key: "mailkey_agt_1",
+            status: "active",
+          },
+        },
+      },
+      retired: [],
+    }, null, 2)}\n`,
+    { mode: 0o600 }
+  );
+  const config = configFor({ baseUrl: fakeB.baseUrl, stateFile, ownerSessionFile });
+  const service = createAgentMailMcpServer({ config });
+  await assert.rejects(() => service.start(), /AgentMail credential check failed for agent alpha/);
+  await service.close();
+});
+
+test("HTTP transport still rejects bad requests and supports notifications and batching", async (t) => {
+  const fake = await fakeEnvironment();
+  const dir = await mkdtemp(path.join(tmpdir(), "agentmail-http-transport-"));
+  const stateFile = path.join(dir, "state.json");
+  const ownerSessionFile = path.join(dir, "owner.session");
+  await writeFile(ownerSessionFile, OWNER_SESSION, { mode: 0o600 });
+  const config = configFor({ baseUrl: fake.baseUrl, stateFile, ownerSessionFile });
+  config.allowedOrigins = ["https://allowed.example.test"];
+  config.maxBodyBytes = 64 * 1024;
+  const service = createAgentMailMcpServer({ config });
   const { port } = await service.start();
-  t.after(() => service.close());
+  t.after(async () => {
+    await service.close();
+    await fake.close();
+    await rm(dir, { recursive: true, force: true });
+  });
 
   const notification = await request(port, "/mcp", {
-    token: MAIN_MCP_TOKEN,
+    token: ALPHA_TOKEN,
     body: { jsonrpc: "2.0", method: "notifications/initialized" },
   });
   assert.equal(notification.status, 202);
-  assert.equal(notification.text, "");
 
   const batch = await request(port, "/mcp", {
-    token: MAIN_MCP_TOKEN,
+    token: ALPHA_TOKEN,
     body: [
-      {
-        jsonrpc: "2.0",
-        id: 1,
-        method: "initialize",
-        params: { protocolVersion: "2026-07-28", capabilities: {}, clientInfo: { name: "batch", version: "1" } },
-      },
+      { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2026-07-28", capabilities: {} } },
       { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
     ],
   });
   assert.equal(batch.status, 200);
-  assert.ok(Array.isArray(batch.json));
-  assert.equal(batch.json.length, 2);
   assert.equal(batch.json[0].result.protocolVersion, "2025-06-18");
+  assert.equal(batch.json[1].result.tools.length, 11);
 
   const badOrigin = await request(port, "/mcp", {
-    token: MAIN_MCP_TOKEN,
+    token: ALPHA_TOKEN,
     headers: { Origin: "https://evil.example.test" },
     body: { jsonrpc: "2.0", id: 1, method: "ping", params: {} },
   });
   assert.equal(badOrigin.status, 403);
-
   const allowedOrigin = await request(port, "/mcp", {
-    token: MAIN_MCP_TOKEN,
+    token: ALPHA_TOKEN,
     headers: { Origin: "https://allowed.example.test" },
     body: { jsonrpc: "2.0", id: 1, method: "ping", params: {} },
   });
   assert.equal(allowedOrigin.status, 200);
-
-  const wrongType = await request(port, "/mcp", {
-    token: MAIN_MCP_TOKEN,
+  assert.equal((await request(port, "/mcp", { token: ALPHA_TOKEN, body: "{not JSON" })).status, 400);
+  assert.equal(
+    (await request(port, "/mcp", {
+      token: ALPHA_TOKEN,
+      body: JSON.stringify({ padding: "x".repeat(70 * 1024) }),
+    })).status,
+    413
+  );
+  assert.equal((await request(port, "/mcp", { method: "GET" })).status, 405);
+  assert.equal((await request(port, "/mcp", {
+    token: ALPHA_TOKEN,
     headers: { "Content-Type": "text/plain" },
     body: "{}",
-  });
-  assert.equal(wrongType.status, 415);
-
-  const parseError = await request(port, "/mcp", {
-    token: MAIN_MCP_TOKEN,
-    body: "{not JSON",
-  });
-  assert.equal(parseError.status, 400);
-  assert.equal(parseError.json.error.code, -32700);
-
-  const tooLarge = await request(port, "/mcp", {
-    token: MAIN_MCP_TOKEN,
-    body: JSON.stringify({ padding: "x".repeat(70 * 1024) }),
-  });
-  assert.equal(tooLarge.status, 413);
-
-  const getMcp = await request(port, "/mcp", { method: "GET" });
-  assert.equal(getMcp.status, 405);
-  const missing = await request(port, "/not-found", { method: "GET" });
-  assert.equal(missing.status, 404);
-});
-
-test("startup refuses a credential whose AgentMail address does not match the binding", async (t) => {
-  const api = await fakeAgentMail(new Map([
-    [MAIN_MAIL_KEY, "someone-else@example.test"],
-    [EDITOR_MAIL_KEY, "editor@example.test"],
-  ]));
-  t.after(() => api.close());
-  const config = configFor(api.baseUrl);
-  const service = createAgentMailMcpServer({ config, env: ENV });
-  await assert.rejects(() => service.start(), /belongs to someone-else@example\.test, not main@example\.test/);
-  await service.close();
+  })).status, 415);
 });

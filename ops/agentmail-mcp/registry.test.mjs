@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { tmpdir } from "node:os";
 import test from "node:test";
 
 import {
@@ -6,123 +9,144 @@ import {
   generateAccessToken,
   hashAccessToken,
   parseAgentMailMcpConfig,
+  readAgentMailMcpConfig,
 } from "./registry.mjs";
 
-const MAIN_TOKEN = "amm_main-access-token";
-const EDITOR_TOKEN = "amm_editor-access-token";
+const ALPHA_TOKEN = "amm_alpha-access-token";
+const BETA_TOKEN = "amm_beta-access-token";
 
-function fixture() {
+function fixture(base = "/tmp") {
   return {
-    version: 1,
+    version: 2,
     site: "cpswang",
     stationOrigin: "https://cpswang.xknot.si",
     listen: { host: "127.0.0.1", port: 18791 },
+    stateFile: path.join(base, "agentmail-mcp-state.json"),
+    ownerSessionFile: path.join(base, "agentmail-owner.session"),
     agents: [
       {
-        id: "main",
-        mailbox: "main@example.test",
+        id: "alpha",
+        label: "Alpha",
         mode: "readonly",
-        agentMailTokenEnv: "MAIN_AGENTMAIL_TOKEN",
-        accessTokenHashes: [hashAccessToken(MAIN_TOKEN)],
+        accessTokenHashes: [hashAccessToken(ALPHA_TOKEN)],
       },
       {
-        id: "editor",
-        mailbox: "editor@example.test",
+        id: "beta",
         mode: "full",
-        agentMailTokenEnv: "EDITOR_AGENTMAIL_TOKEN",
-        accessTokenHashes: [hashAccessToken(EDITOR_TOKEN)],
+        accessTokenHashes: [hashAccessToken(BETA_TOKEN)],
       },
     ],
   };
 }
 
-test("service config applies defaults and keeps credentials as env references", () => {
+test("v2 service config keeps Agent identities separate from mailbox state", () => {
   const parsed = parseAgentMailMcpConfig(fixture());
+  assert.equal(parsed.version, 2);
   assert.equal(parsed.listen.host, "127.0.0.1");
   assert.equal(parsed.listen.port, 18791);
   assert.equal(parsed.agentMailBaseUrl, "https://agentmail.xknot.si");
   assert.equal(parsed.agentMailTimeoutMs, 120_000);
-  assert.equal(parsed.agents[0].mode, "readonly");
-  assert.equal(parsed.agents[0].agentMailTokenEnv, "MAIN_AGENTMAIL_TOKEN");
-  assert.equal(JSON.stringify(parsed).includes(MAIN_TOKEN), false);
-  assert.equal("credential" in parsed.agents[0], false);
+  assert.deepEqual(parsed.agents.map((agent) => agent.id), ["alpha", "beta"]);
+  assert.equal("mailbox" in parsed.agents[0], false);
+  assert.equal(JSON.stringify(parsed).includes(ALPHA_TOKEN), false);
 });
 
-test("one mailbox can belong to only one agent and one access token to one agent", () => {
-  const sameMailbox = fixture();
-  sameMailbox.agents[1].mailbox = "MAIN@example.test";
-  assert.throws(() => parseAgentMailMcpConfig(sameMailbox), /duplicate mailbox/);
-
-  const sharedToken = fixture();
-  sharedToken.agents[1].accessTokenHashes = [hashAccessToken(MAIN_TOKEN)];
-  assert.throws(() => parseAgentMailMcpConfig(sharedToken), /only one agent/);
+test("an install may start with no Agent identities and no agent mailboxes", () => {
+  const noAgents = fixture();
+  delete noAgents.agents;
+  const parsed = parseAgentMailMcpConfig(noAgents);
+  assert.deepEqual(parsed.agents, []);
+  const registry = createAgentRegistry(parsed);
+  assert.deepEqual(registry.agents, []);
+  assert.equal(registry.authenticate("Bearer anything"), null);
 });
 
-test("invalid modes, env references, origins, and unknown fields are rejected", () => {
-  const mode = fixture();
-  mode.agents[0].mode = "admin";
-  assert.throws(() => parseAgentMailMcpConfig(mode), /mode must be one of/);
-
-  const env = fixture();
-  env.agents[0].agentMailTokenEnv = "not-an-env-name";
-  assert.throws(() => parseAgentMailMcpConfig(env), /uppercase environment variable/);
-
-  const origin = fixture();
-  origin.allowedOrigins = ["https://example.test/path"];
-  assert.throws(() => parseAgentMailMcpConfig(origin), /only an origin/);
-
-  const unknown = fixture();
-  unknown.agents[0].mailboxSelector = "anything";
-  assert.throws(() => parseAgentMailMcpConfig(unknown), /unknown field/);
-
-  const stationOnly = fixture();
-  delete stationOnly.site;
-  assert.throws(() => parseAgentMailMcpConfig(stationOnly), /stationOrigin requires site/);
-});
-
-test("registry authenticates each bearer token to its own mailbox credential", () => {
-  const config = parseAgentMailMcpConfig(fixture());
-  const registry = createAgentRegistry(config, {
-    MAIN_AGENTMAIL_TOKEN: "agentmail-key-main",
-    EDITOR_AGENTMAIL_TOKEN: "agentmail-key-editor",
+test("identities are one-to-one with MCP tokens and have a fixed mail mode", () => {
+  const parsed = parseAgentMailMcpConfig(fixture());
+  const registry = createAgentRegistry(parsed);
+  assert.deepEqual(registry.agents, [
+    { id: "alpha", label: "Alpha", mode: "readonly" },
+    { id: "beta", mode: "full" },
+  ]);
+  assert.deepEqual(registry.authenticate(`Bearer ${ALPHA_TOKEN}`), {
+    id: "alpha",
+    label: "Alpha",
+    mode: "readonly",
   });
-
-  const main = registry.authenticate(`Bearer ${MAIN_TOKEN}`);
-  assert.equal(main.id, "main");
-  assert.equal(main.mailbox, "main@example.test");
-  assert.equal(main.mode, "readonly");
-  assert.equal(main.agentMailToken, "agentmail-key-main");
-
-  const editor = registry.authenticate(`Bearer ${EDITOR_TOKEN}`);
-  assert.equal(editor.id, "editor");
-  assert.equal(editor.mailbox, "editor@example.test");
-  assert.equal(editor.mode, "full");
-  assert.equal(editor.agentMailToken, "agentmail-key-editor");
-
+  assert.deepEqual(registry.authenticate(`Bearer ${BETA_TOKEN}`), {
+    id: "beta",
+    mode: "full",
+  });
   assert.equal(registry.authenticate("Bearer amm_unknown"), null);
-  assert.equal(registry.authenticate(`Basic ${MAIN_TOKEN}`), null);
+  assert.equal(registry.authenticate("Basic abc"), null);
   assert.equal(registry.authenticate(undefined), null);
-  assert.equal(JSON.stringify(registry.agents).includes("agentmail-key"), false);
-  assert.equal(JSON.stringify(registry.agents).includes(MAIN_TOKEN), false);
 });
 
-test("registry refuses missing AgentMail credentials and agents without access tokens", () => {
-  const config = parseAgentMailMcpConfig(fixture());
-  assert.throws(
-    () => createAgentRegistry(config, { MAIN_AGENTMAIL_TOKEN: "only-main" }),
-    /Missing AgentMail credential environment variable EDITOR_AGENTMAIL_TOKEN/
-  );
+test("agents may be registered before their MCP token is issued", () => {
+  const config = fixture();
+  config.agents = [{ id: "pending", mode: "readonly", accessTokenHashes: [] }];
+  const registry = createAgentRegistry(parseAgentMailMcpConfig(config));
+  assert.deepEqual(registry.agents, [{ id: "pending", mode: "readonly" }]);
+  assert.equal(registry.authenticate(`Bearer ${ALPHA_TOKEN}`), null);
+});
 
-  const noTokens = fixture();
-  noTokens.agents[0].accessTokenHashes = [];
-  const parsed = parseAgentMailMcpConfig(noTokens);
-  assert.throws(
-    () => createAgentRegistry(parsed, {
-      MAIN_AGENTMAIL_TOKEN: "main",
-      EDITOR_AGENTMAIL_TOKEN: "editor",
-    }),
-    /no MCP access tokens/
-  );
+test("duplicate Agents, shared tokens, unknown mailbox fields and bad modes are rejected", () => {
+  const ids = fixture();
+  ids.agents[1].id = "alpha";
+  assert.throws(() => parseAgentMailMcpConfig(ids), /duplicate agent id/);
+
+  const shared = fixture();
+  shared.agents[1].accessTokenHashes = [hashAccessToken(ALPHA_TOKEN)];
+  assert.throws(() => parseAgentMailMcpConfig(shared), /only one agent/);
+
+  const badMode = fixture();
+  badMode.agents[0].mode = "admin";
+  assert.throws(() => parseAgentMailMcpConfig(badMode), /mode must be one of/);
+
+  const mailboxField = fixture();
+  mailboxField.agents[0].mailbox = "alpha@example.test";
+  assert.throws(() => parseAgentMailMcpConfig(mailboxField), /unknown field/);
+
+  const oldVersion = fixture();
+  oldVersion.version = 1;
+  assert.throws(() => parseAgentMailMcpConfig(oldVersion), /version must be 2/);
+});
+
+test("state and Owner session paths must be explicit and absolute", () => {
+  const sharedState = fixture();
+  delete sharedState.stateFile;
+  assert.throws(() => parseAgentMailMcpConfig(sharedState), /stateFile is required/);
+
+  const relativeState = fixture();
+  relativeState.stateFile = "var/state.json";
+  assert.throws(() => parseAgentMailMcpConfig(relativeState), /stateFile must be an absolute path/);
+
+  const sharedOwner = fixture();
+  delete sharedOwner.ownerSessionFile;
+  assert.throws(() => parseAgentMailMcpConfig(sharedOwner), /ownerSessionFile is required/);
+
+  const relativeOwner = fixture();
+  relativeOwner.ownerSessionFile = "owner.session";
+  assert.throws(() => parseAgentMailMcpConfig(relativeOwner), /ownerSessionFile must be an absolute path/);
+
+  const sameFile = fixture();
+  sameFile.ownerSessionFile = sameFile.stateFile;
+  assert.throws(() => parseAgentMailMcpConfig(sameFile), /must be different files/);
+});
+
+test("reading a site config resolves its state and Owner session files relative to itself", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "agentmail-config-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const configPath = path.join(dir, "agentmail-mcp.json");
+  const raw = fixture(dir);
+  raw.stateFile = "var/agentmail-mcp-state.json";
+  raw.ownerSessionFile = "agentmail-owner.session";
+  await writeFile(configPath, `${JSON.stringify(raw, null, 2)}\n`);
+
+  const parsed = await readAgentMailMcpConfig(configPath);
+  assert.equal(parsed.stateFile, path.join(dir, "var/agentmail-mcp-state.json"));
+  assert.equal(parsed.ownerSessionFile, path.join(dir, "agentmail-owner.session"));
+  assert.equal((await readFile(configPath, "utf8")).includes("accessToken"), true);
 });
 
 test("new access tokens are random and hash to the digest stored in config", () => {

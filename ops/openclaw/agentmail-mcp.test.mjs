@@ -41,7 +41,7 @@ function fixture() {
   };
 }
 
-test("bindings create one HTTP server per mailbox with env-referenced bearer tokens", () => {
+test("bindings create one HTTP server per Agent identity with env-referenced bearer tokens", () => {
   const result = patchAgentMailBindings(fixture(), BINDINGS);
   assert.deepEqual(result.mcp.servers.agentmail_main, {
     url: "http://127.0.0.1:18791/mcp",
@@ -59,7 +59,7 @@ test("bindings create one HTTP server per mailbox with env-referenced bearer tok
   assert.equal(JSON.stringify(result).includes("amm_"), false);
 });
 
-test("each agent can see only its own mailbox namespace; unbound agents see none", () => {
+test("each agent can see only its own AgentMail namespace; unbound agents see none", () => {
   const result = patchAgentMailBindings(fixture(), BINDINGS);
   const mainDeny = result.agents.entries.main.tools.deny;
   assert.deepEqual(mainDeny, ["agentmail_editor__*"]);

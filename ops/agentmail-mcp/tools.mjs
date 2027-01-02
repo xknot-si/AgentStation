@@ -7,7 +7,7 @@
 import { AgentMailError } from "./client.mjs";
 
 export const SERVER_NAME = "agentmail";
-export const SERVER_VERSION = "0.2.0";
+export const SERVER_VERSION = "0.3.0";
 export const MODES = ["readonly", "full"];
 
 const INVALID = "invalid_arguments";
@@ -128,8 +128,19 @@ function attachmentSchema() {
   };
 }
 
-export function buildAgentMailTools({ client, mode, context }) {
+function unavailableMailboxClient() {
+  const unavailable = async () => {
+    throw new AgentMailError(
+      "This agent has no mailbox. Use mailbox_get or mailbox_create before using mail tools.",
+      { code: "mailbox_not_bound" }
+    );
+  };
+  return new Proxy({}, { get: () => unavailable });
+}
+
+export function buildAgentMailTools({ client: providedClient, mode, context }) {
   if (!MODES.includes(mode)) throw invalid(`unsupported mode: ${mode}`);
+  const client = providedClient ?? unavailableMailboxClient();
   const station = {
     name: context?.stationName || null,
     origin: context?.stationOrigin || null,
@@ -139,7 +150,7 @@ export function buildAgentMailTools({ client, mode, context }) {
     mode,
     station,
     ...(context?.agentId
-      ? { agent: { id: context.agentId, mailbox: context.mailbox || null } }
+      ? { agent: { id: context.agentId, mailbox: context.mailbox?.address || null } }
       : {}),
     ...(context?.multiTenant ? { multiTenant: true } : {}),
     ...(context?.release ? { release: context.release } : {}),
@@ -149,12 +160,15 @@ export function buildAgentMailTools({ client, mode, context }) {
     {
       name: "status",
       description:
-        "Read-only. Return this MCP server's bound AgentMail identity and station context. It does not pull, acknowledge, or send any mail.",
+        "Read-only. Return this Agent's identity, its current optional mailbox summary and station context. It does not pull, acknowledge, or send any mail.",
       inputSchema: objectSchema(),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
       async handler(_args) {
+        if (!providedClient) {
+          return { account: null, mailbox: context?.mailbox || null, context: serverContext };
+        }
         const account = await client.getMe();
-        return { account, context: serverContext };
+        return { account, mailbox: context?.mailbox || null, context: serverContext };
       },
     },
     {

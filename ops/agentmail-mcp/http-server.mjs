@@ -3,8 +3,9 @@
 // Multi-tenant AgentMail MCP over Streamable HTTP.
 //
 // One listener serves every configured harness and agent. Every HTTP request
-// is authenticated independently; that token selects one mailbox and one tool
-// policy. There is no session state and no mailbox selector in the MCP tools.
+// is authenticated independently; that token resolves to an Agent identity.
+// The Agent's mailbox is separate and optional, so it can create one through
+// the self-service mailbox tools without reconnecting or changing the harness.
 
 import http from "node:http";
 import { fileURLToPath } from "node:url";
@@ -16,6 +17,9 @@ import {
   readAgentMailMcpConfig,
   createAgentRegistry,
 } from "./registry.mjs";
+import { buildMailboxManagementTools } from "./mailbox-tools.mjs";
+import { openMailboxStore } from "./mailbox-store.mjs";
+import { createOwnerClient, readOwnerSession } from "./owner-client.mjs";
 import { buildInstructions } from "./server.mjs";
 import { SERVER_VERSION, buildAgentMailTools } from "./tools.mjs";
 import { invokedDirectly } from "../scripts/lib/main-module.mjs";
@@ -100,26 +104,61 @@ function originAllowed(origin, allowedOrigins) {
   return typeof origin === "string" && allowedOrigins.includes(origin);
 }
 
-export function buildAgentContext(config, agent) {
+export function buildAgentContext(config, agent, mailbox) {
   return {
     mode: agent.mode,
     stationName: config.site || "",
     stationOrigin: config.stationOrigin || "",
     release: config.release || "",
     agentId: agent.id,
-    mailbox: agent.mailbox,
+    mailbox,
     multiTenant: true,
   };
 }
 
+export async function verifyStoredMailboxCredentials(config, store, { fetchImpl = globalThis.fetch } = {}) {
+  await Promise.all(
+    store.activeMailboxes().map(async ({ agentId, address, apiKey }) => {
+      const client = createAgentMailClient({
+        baseUrl: config.agentMailBaseUrl,
+        token: apiKey,
+        timeoutMs: config.agentMailTimeoutMs,
+        fetchImpl,
+      });
+      let account;
+      try {
+        account = await client.getMe();
+      } catch (error) {
+        throw new Error(
+          `AgentMail credential check failed for agent ${agentId}: ${error?.message || "unknown error"}`
+        );
+      }
+      if (String(account?.address || "").toLowerCase() !== address.toLowerCase()) {
+        throw new Error(`AgentMail credential for agent ${agentId} does not match ${address}`);
+      }
+    })
+  );
+}
+
 export function createAgentMailMcpServer({
   config,
-  env = process.env,
   fetchImpl = globalThis.fetch,
   validateCredentials = true,
 } = {}) {
   const parsed = parseAgentMailMcpConfig(config);
-  const registry = createAgentRegistry(parsed, env);
+  const registry = createAgentRegistry(parsed);
+  let store = null;
+  let verified = false;
+
+  async function getOwnerClient() {
+    const session = await readOwnerSession(parsed.ownerSessionFile);
+    return createOwnerClient({
+      baseUrl: parsed.agentMailBaseUrl,
+      session,
+      timeoutMs: parsed.agentMailTimeoutMs,
+      fetchImpl,
+    });
+  }
 
   async function mcpResponseFor(req, res, agent) {
     if (!contentTypeIsJson(req)) {
@@ -158,18 +197,29 @@ export function createAgentMailMcpServer({
       return;
     }
 
-    const client = createAgentMailClient({
-      baseUrl: agent.apiUrl,
-      token: agent.agentMailToken,
-      timeoutMs: parsed.agentMailTimeoutMs,
-      fetchImpl,
-    });
-    const context = buildAgentContext(parsed, agent);
-    const tools = buildAgentMailTools({
-      client,
-      mode: agent.mode,
-      context,
-    });
+    const mailbox = store.view(agent.id);
+    const storedMailbox = store.get(agent.id);
+    const client = storedMailbox
+      ? createAgentMailClient({
+          baseUrl: parsed.agentMailBaseUrl,
+          token: storedMailbox.api_key,
+          timeoutMs: parsed.agentMailTimeoutMs,
+          fetchImpl,
+        })
+      : null;
+    const context = buildAgentContext(parsed, agent, mailbox);
+    const tools = [
+      ...buildAgentMailTools({
+        client,
+        mode: agent.mode,
+        context,
+      }),
+      ...buildMailboxManagementTools({
+        agentId: agent.id,
+        store,
+        getOwnerClient,
+      }),
+    ];
     const handler = createMcpHandler({
       tools,
       instructions: buildInstructions(context),
@@ -240,13 +290,16 @@ export function createAgentMailMcpServer({
     });
   });
 
-  let verified = false;
   return {
     server,
     config: parsed,
     async start() {
+      store = await openMailboxStore({
+        stateFile: parsed.stateFile,
+        agentIds: parsed.agents.map((agent) => agent.id),
+      });
       if (validateCredentials) {
-        await registry.verify(fetchImpl);
+        await verifyStoredMailboxCredentials(parsed, store, { fetchImpl });
         verified = true;
       }
       await new Promise((resolve, reject) => {
@@ -282,7 +335,7 @@ export function createAgentMailMcpServer({
 async function main(argv = process.argv.slice(2)) {
   if (argv.includes("--help") || argv.includes("-h")) {
     process.stdout.write(
-      `Usage: node http-server.mjs --config <agentmail-mcp.json>\n\nAgentMail MCP ${SERVER_VERSION}. The config holds mailbox-to-agent bindings and SHA-256 access-token digests. AgentMail API keys come from environment variables named in that file.\n`
+      `Usage: node http-server.mjs --config <agentmail-mcp.json>\n\nAgentMail MCP ${SERVER_VERSION}. The config holds Agent identities, SHA-256 access-token digests, paths to the mailbox state and the protected Owner session file.\n`
     );
     return;
   }
@@ -300,7 +353,9 @@ async function main(argv = process.argv.slice(2)) {
   const config = await readAgentMailMcpConfig(configPath);
   const service = createAgentMailMcpServer({ config });
   const address = await service.start();
-  const agents = config.agents.map((agent) => `${agent.id}:${agent.mode}`).join(", ");
+  const agents = config.agents.length
+    ? config.agents.map((agent) => `${agent.id}:${agent.mode}`).join(", ")
+    : "none";
   process.stderr.write(
     `[agentmail-mcp] listening on ${address.url}; agents: ${agents}; config: ${configPath}\n`
   );

@@ -1,73 +1,104 @@
-# AgentMail MCP（多 harness、每 Agent 独立邮箱）
+# AgentMail MCP（每 Agent 独立邮箱，可自助增删改）
 
 这里有两个同源的实现：
 
-- **多租户 Streamable HTTP MCP（推荐）**：一个常驻服务同时服务多个 harness、多个 Agent。每个 Agent 有自己的邮箱、自己的 MCP 访问令牌和独立的只读/完整权限。
-- **单租户 stdio MCP（兼容保留）**：一个进程只对应一个 AgentMail 身份，适合只能启动 stdio 子进程的 harness。它不满足“一个 harness 内多个 Agent 各用不同邮箱”，OpenClaw 不再挂载它。
+- **多租户 Streamable HTTP MCP（推荐）**：一个常驻服务服务多个 harness、多个 Agent。MCP 访问令牌只标识 Agent 身份；Agent 的邮箱是可选资源，可以在连接建立后通过 MCP 工具创建、修改、删除，不需要改 OpenClaw 配置或重连。
+- **单租户 stdio MCP（兼容保留）**：一个进程只对应一个 AgentMail 邮箱，适合只能启动 stdio 子进程的 harness。它没有邮箱管理工具，也不满足多 Agent 自助管理邮箱的要求。
 
 两种实现都不依赖 AgentStation 的数据库、Postgres 或 Backend，也不缓存邮件正文。
 
-## 身份与权限模型
+## 身份、邮箱与权限
 
-多租户版本的关键规则：
+多租户版本按三层分开：
 
-1. 一个邮箱只绑定一个 Agent；配置中重复的邮箱会被拒绝。
-2. 每个 Agent 有一个随机 MCP 访问令牌。服务只保存它的 SHA-256 摘要；明文只交给该 Agent 所属的 harness。
-3. AgentMail API Key 只存在于 MCP 服务的进程环境中。Agent 拿到的是受服务端策略约束的 MCP 令牌，不能直接调用 AgentMail API，也不能凭这个令牌把 `readonly` 变成 `full`。
-4. 身份完全由 HTTP 请求的 `Authorization: Bearer ...` 决定。工具没有 `agent_id`、`mailbox` 或 `mode` 参数，`clientInfo` 也不参与授权。
-5. 同一个 Agent 可以有多个访问令牌用于轮换；一个令牌只能属于一个 Agent。
+1. **Agent 身份**：配置中一个稳定 `id` 和它的 MCP 访问令牌摘要。令牌只证明“我是哪个 Agent”，不绑定任何邮箱。只读/完整模式由操作者按 Agent 固定配置，Agent 不能自行升级。
+2. **邮箱绑定**：服务自有状态文件里，每个 Agent 最多一个当前 AgentMail 邮箱。没有邮箱的 Agent 仍然能连接 MCP 并使用 `mailbox_create`；创建/删除后，同一个连接立即开始/停止提供邮件工具。服务强制一个 Agent 只操作自己的绑定，管理工具都不接受 `agent_id`、`mailbox_id` 之类的目标参数。
+3. **Owner 权限**：AgentMail v1 的 Agent API Key 不能创建、修改、退役邮箱，这些操作只属于 Owner API。MCP 服务从独立私有文件读取 Owner 登录会话，只能由服务端使用，绝不返回给 Agent，也不能写进 harness 配置或提示词。
 
-因此，AgentMail API Key 和 MCP 访问令牌不能混用，也不要把 AgentMail API Key 配成 MCP 访问令牌。
+默认状态是 **零个 Agent 邮箱**：投稿邮箱仍由 AgentStation Backend 独占，不进入这个服务的状态；Agent 邮箱初始为空，需要时由 Agent 自己创建。Agent 身份、MCP 令牌和 harness 连接仍由 Agent 创建流程/操作者配置，邮箱生命周期则由 MCP 自助工具完成。
 
-## 工具与模式
+### 状态与密钥
 
-| 模式 | 暴露能力 |
+- 服务配置里只保存 Agent 身份、`mode` 和 MCP 令牌摘要，不保存 AgentMail API Key。
+- 运行时邮箱和 AgentMail API Key 保存在 `stateFile`，权限必须是 600。它由 MCP 服务独占写入，不要手工编辑，也不要和第二个服务进程共享。
+- Owner 会话保存在 `ownerSessionFile`，权限必须是 600。服务在每次邮箱管理调用时读取它，因此替换文件即可使用新会话，不必重启。
+- 邮箱公开视图不会返回 AgentMail API Key；MCP 响应、MCP instructions 中也不会出现 Owner 会话。
+- 服务启动时会核对状态文件中每个已有邮箱的 AgentMail API Key 确实属于所记录的地址；不一致时拒绝启动。
+
+## MCP 工具
+
+每个 Agent 的邮件工具仍由固定的连接模式决定：
+
+| 模式 | 邮件工具 |
 |---|---|
-| `readonly` | 身份、Receipts、投递事件、联系人、群组、发信前检查；不取信、不确认、不发信 |
+| `readonly` | `status`、`list_receipts`、`get_receipt`、`list_events`、`preflight_send`、`list_contacts`、`list_groups` |
 | `full` | 另加 `pull_messages`、`ack_message`、`renew_lease`、`send_message`、`create_contact`、`update_contact`、`set_contact_status` |
 
-这个适配器遵循 AgentMail v1 的 `pull → lease → ack` 规则。`pull_messages` 会把邮件从其他消费者手里租走，`ack_message` 会永久删除正文和附件，`send_message` 会产生真实外发副作用。
+所有 Agent 另有自己的邮箱管理工具；这些工具**不受 readonly/full 模式限制**，因为 readonly 约束的是邮件读取/发送，不是 Agent 对自己邮箱的管理权：
 
-**投稿邮箱仍然由 Backend 独占。** AgentStation 的投稿收信由 Backend 轮询；同一个邮箱再以 `full` 模式交给 Agent，两边都会把待审邮件租走。站点投稿邮箱应保持 `readonly`，或者不挂到通用 Agent 邮箱服务上。`full` 只能用于确定没有其它取信方的专用邮箱。
+| 工具 | 行为 |
+|---|---|
+| `mailbox_get` | 只读返回本 Agent 当前邮箱，没有则返回 `null` |
+| `mailbox_create` | 通过服务持有的 Owner 会话创建本 Agent 的 AgentMail 邮箱；最多一个当前邮箱 |
+| `mailbox_update` | 修改本 Agent 邮箱的显示名、公开可见性、Owner 副本开关或预置头像 |
+| `mailbox_delete` | 退役本 Agent 当前邮箱；必须传 `confirm=true` |
 
-## HTTP 服务
+邮件工具在没有邮箱时不报参数错误，而是返回结构化的 `mailbox_not_bound`；工具列表不会因为创建/删除邮箱而改变，所以已连接的 OpenClaw 会话不需要重新发现工具。
 
-### 配置
+### 增删改的具体语义
 
-服务配置是站点私有的 JSON 文件，例如 `sites/<站点>/agentmail-mcp.json`，格式见 [`examples/agentmail-mcp.example.json`](examples/agentmail-mcp.example.json)。字段：
+- **创建**：`mailbox_create` 先检查本 Agent 没有邮箱，再调用 AgentMail Owner API。省略 `username` 时服务生成一个本地部分；`public_visible` 和 `owner_copy` 默认都为 false。AgentMail 的 Owner 套餐、每日新邮箱配额、地址唯一性和保留字限制仍然生效。返回只包含安全字段，不含 API Key。
+- **不抢占已有地址**：如果 AgentMail 返回同一个地址已存在（`created:false`）或 API 返回 `address_taken`，服务不会把这个邮箱绑定给当前 Agent。AgentMail 地址在同 Owner 下唯一；已退役地址也不能重新使用。
+- **修改**：AgentMail v1 不支持修改邮箱地址。`mailbox_update` 只能改 `display_name`、`public_visible`、`owner_copy`、`avatar_preset`；Agent 连接模式也不能由 Agent 修改。需要换地址只能删除旧邮箱后创建新地址。
+- **删除**：AgentMail 没有永久删除接口。`mailbox_delete` 调用 Owner 的 retire（退役），立即作废该邮箱的 API Key，并从当前绑定中移除；历史 Receipt 保留。Agent 之后可以用 `mailbox_create` 建一个新地址，但旧地址不能复用。
+- **粒度**：一个 Agent 同一时刻最多一个当前邮箱。工具不接受任何其他 Agent 或 AgentMail ID 作为参数；调用者用自己的 MCP 访问令牌确定身份。
+
+`mailbox_create` 支持可选 `idempotency_key`。如调用方在结果不确定的重试中需要防止重复创建，应自己生成并在重试时复用同一个 key；不传时服务生成一次性的 key。服务会把这个 key 按当前 Agent 身份做命名空间隔离后再交给 AgentMail，避免不同 Agent 共享同一个 Owner 会话时互相重放创建结果。邮箱管理接口不提供“列出所有 Owner 邮箱”或“操作任意 Agent 邮箱”的工具。
+
+## Owner 授权
+
+把 AgentMail Owner 登录返回的 `session_token` 原样写入 `ownerSessionFile`，文件权限设为 600。它属于 Owner 级别，不是某个 Agent 的 API Key。
+
+当前 AgentMail Owner 会话有效期为 **7 天**，没有刷新接口。过期后需要 Owner 重新做一次 OTP 登录，并替换这个文件；服务在每次管理操作时重新读取文件，所以替换后不需要重启。服务启动时不强制检查 Owner 会话：已有邮箱的邮件工具仍可用，但管理工具会返回 `owner_session_unavailable` 或 `owner_session_expired`，直到文件中有有效会话。
+
+不要把 Owner 会话写进 `openclaw.json`、Agent 环境变量、MCP 工具参数、提示词或仓库。这个服务持有 Owner 权限，必须按高权限组件保护。
+
+## HTTP 服务配置
+
+格式见 [`examples/agentmail-mcp.example.json`](examples/agentmail-mcp.example.json)。
 
 | 字段 | 说明 |
 |---|---|
-| `site`、`stationOrigin` | 显式站点上下文；会在 MCP instructions 和 `status` 中返回，不由 Gateway 自动发现 |
-| `listen` | 默认只监听 `127.0.0.1`；端口不能为空 |
-| `allowedOrigins` | 可选的浏览器 `Origin` 白名单。服务默认拒绝所有带 `Origin` 的请求 |
-| `agentMailBaseUrl` | 默认 `https://agentmail.xknot.si` |
-| `agentMailTimeoutMs` | 调用 AgentMail 的超时，默认 120000 ms |
+| `version` | 当前必须为 `2`；v1 的静态邮箱绑定配置不兼容 |
+| `site`、`stationOrigin` | 显式站点上下文，在 MCP instructions 和 `status` 中返回 |
+| `listen` | 默认监听 `127.0.0.1`；端口不能为空 |
+| `allowedOrigins` | 可选的浏览器 `Origin` 白名单；默认拒绝带 `Origin` 的请求 |
+| `agentMailBaseUrl` | AgentMail（含 Owner API）地址，默认 `https://agentmail.xknot.si` |
+| `agentMailTimeoutMs` | AgentMail 调用超时，默认 120000 ms |
 | `maxBodyBytes` | HTTP 请求体上限，默认 16 MiB |
-| `agents[]` | Agent 邮箱绑定列表 |
-| `agents[].agentMailTokenEnv` | 保存该邮箱 AgentMail API Key 的环境变量名，配置中不写 Key |
-| `agents[].apiUrl` | 可选，覆盖该 Agent 的 AgentMail 地址，主要用于隔离测试 |
-| `agents[].accessTokenHashes` | MCP 访问令牌的 SHA-256 摘要，由下面的工具生成 |
+| `stateFile` | 必填，绝对路径（或相对配置文件解析）；邮箱绑定和 AgentMail API Key 的持久状态 |
+| `ownerSessionFile` | 必填，绝对路径（或相对配置文件解析）；Owner 会话文件 |
+| `agents[]` | Agent 身份。每个有 `id`、`mode`（`readonly`/`full`）、可选 `label`、`accessTokenHashes` |
 
-服务启动时会调用每个邮箱的 `GET /v1/agent/me`，确认凭据对应的地址和配置的 `mailbox` 完全一致；不一致或缺少凭据时不会监听端口。
+`agents` 可以为空，服务也能启动；此时没有任何 Agent 能认证。`agents` 中没有邮箱字段，也没有 AgentMail API Key 字段。一个 Agent 可以暂时没有 MCP 令牌摘要，稍后由 `control.mjs` 签发。
 
-AgentMail API Key 放在 `sites/<站点>/agentmail-mcp.env`（权限 600），或进程环境里。启动包装器也会读取 `platform.env`，因此可以继续使用已有的 `KNOT_EDITOR_EMAIL_AGENTMAIL_TOKEN`。一个可行但需要手动准备的启动方式：
+配置文件可以写相对路径；`readAgentMailMcpConfig` 会相对配置文件所在目录把它们解析成绝对路径。服务只读取配置中明确引用的状态、会话文件；启动包装器不再加载 `platform.env` 或旧版 `agentmail-mcp.env`。
 
 ```bash
-# sites/<站点>/agentmail-mcp.env，只放邮箱 API Key，不提交到 Git
-AGENTMAIL_ALPHA_TOKEN=...
-AGENTMAIL_BETA_TOKEN=...
-
-chmod 600 sites/<站点>/agentmail-mcp.env sites/<站点>/agentmail-mcp.json
+chmod 600 sites/<站点>/agentmail-mcp.json \
+  sites/<站点>/agentmail-owner.session
 KNOT_DEPLOY_ROOT=/path/to/deploy KNOT_SITE=cpswang \
   ops/scripts/run-agentmail-mcp-http.sh
 ```
 
-服务只使用标准 Streamable HTTP：`POST /mcp`，无状态、不签发 session、以 JSON 响应。`GET /mcp` 返回 405；`GET /healthz` 返回不含身份信息的探活结果。协议版本支持 `2025-06-18`、`2025-03-26` 和 `2024-11-05` 的 initialize 握手。
+首次使用通常会先准备一个 `stateFile` 路径（服务会在缺失时创建 600 文件和 700 父目录）和 `ownerSessionFile`。状态初始为 `{"version":1,"agents":{},"retired":[]}`。状态文件引用配置中不存在的 Agent 时会拒绝启动，避免删除配置后留下无人管理的邮箱绑定。
 
-### 颁发与撤销 MCP 访问令牌
+协议是标准 Streamable HTTP：`POST /mcp`，无状态、不签发 session，使用 JSON 响应。`GET /mcp` 返回 405；`GET /healthz` 返回不含身份信息的探活结果。支持 `2025-06-18`、`2025-03-26` 和 `2024-11-05` 的 initialize 握手。
 
-为某个 Agent 生成令牌：
+## 新增 Agent、签发连接令牌
+
+1. 在服务配置的 `agents` 中加入身份，例如 id `alpha`、mode `readonly`、`accessTokenHashes: []`。此时还不需要邮箱。
+2. 签发该 Agent 的 MCP 访问令牌并写入 harness 环境：
 
 ```bash
 node ops/agentmail-mcp/control.mjs issue-token \
@@ -78,94 +109,50 @@ node ops/agentmail-mcp/control.mjs issue-token \
   --env-name KNOT_AGENTMAIL_MCP_TOKEN_ALPHA
 ```
 
-- 服务配置里只写入摘要；明文只写入指定的 harness 环境文件，文件权限会设为 600。
-- 不传 `--write-env` 时，明文令牌只输出一次，必须立即交给目标 harness。
-- 不加 `--replace` 会追加一个令牌，适合轮换时同时保留新旧令牌。
-- 加 `--replace` 会撤销该 Agent 之前的全部 MCP 令牌。正在运行的 harness 需要重载环境并重启；旧令牌立即失去 HTTP 访问权。
+3. 把 OpenClaw Agent 绑定到这个令牌环境变量并同步（见下一节）。
+4. 重启服务（使新增 Agent 身份和 token 摘要生效）和 Gateway（使新的环境变量和 MCP 定义生效）。
 
-生成令牌本身不会调用 AgentMail，也不会创建邮箱。AgentMail 邮箱和 API Key 仍须由 Owner 通过 AgentMail 正常流程创建。
+之后该 Agent 可以没有邮箱地连接；需要时由它自己调用 `mailbox_create`。`--replace` 会撤销该 Agent 之前的全部 MCP 令牌，不传时追加一个用于轮换。签发令牌本身不创建邮箱、不调用 Owner API。
+
+如果服务运行时 Agent 身份尚未配置，需要重启服务；邮箱创建/删除/修改则不需要重启。
 
 ## OpenClaw 示例
 
-### 为什么需要一个 OpenClaw 适配器
+OpenClaw 2026.12.27 的 `mcp.servers` 是 gateway 全局配置，不能给同一 server 按 Agent 自动切换 Authorization header。适配器因此给每个 **Agent 身份**一个 `agentmail_<name>` server 条目，引用该 Agent 的 harness 环境变量；再用 Agent 级工具策略禁止访问其它 `agentmail_*` server 的命名空间。
 
-OpenClaw 2026.12.27 的 `mcp.servers` 是 **gateway 全局**配置：同一个 server 的 URL 和 headers 不能按 Agent 自动改变。它支持按 Agent 的 `tools.allow` / `tools.deny`，但那是工具可见性，不是 per-Agent 凭据。
+关键变化：每个 server 对应的是一条稳定的 Agent 连接，不是某个邮箱。邮箱创建、修改、删除后，OpenClaw 配置不变，不需要为每个新邮箱增加 server。
 
-因此 OpenClaw 适配器的做法是：
-
-- 每个邮箱一个 `mcp.servers.agentmail_<name>` 条目，所有条目指向同一个 HTTP URL，但分别引用该 Agent 的凭据环境变量；
-- 每个 Agent 的工具策略禁止其它 `agentmail_*__*` 命名空间；
-- 未映射的已有 Agent 被禁止所有 `agentmail_*__*`；
-- `openclaw.json` 里只出现 `${ENV_NAME}`，不出现 MCP 令牌或 AgentMail API Key。
-
-这个做法使用 OpenClaw 官方支持的能力，不改 OpenClaw 源码。
-
-### 配置
-
-`examples/openclaw-agentmail.example.json` 是绑定文件示例，放到 `sites/<站点>/openclaw-agentmail.json`。`agents` 的键是 OpenClaw 的实际 agent id，不是配置中显示的名称。每个 Agent 必须已经存在，否则同步会失败。
-
-1. 在 OpenClaw 的 `mcp.servers` 之外准备服务配置和邮箱凭据。
-2. 为每个 Agent 生成 MCP 访问令牌，并写入 OpenClaw 实际读取的环境文件。默认状态目录是 `~/.openclaw`，因此网关会在启动时读取 `~/.openclaw/.env` 并做 `${VAR}` 替换。
-3. 同步 Gateway 配置：
+绑定示例见 [`examples/openclaw-agentmail.example.json`](examples/openclaw-agentmail.example.json)，其中 `agents` 的键是 OpenClaw 的实际 agent id：
 
 ```bash
 OPENCLAW_STATE_DIR="$HOME/.openclaw" node ops/openclaw/agentmail-mcp.mjs sync \
   --bindings sites/cpswang/openclaw-agentmail.json
+openclaw gateway restart
 ```
 
-4. 重启 Gateway（例如 `openclaw gateway restart`），让它读取新的环境变量和 MCP 定义。
-5. 用 `openclaw mcp list`、`openclaw mcp doctor` 和一次只读的 `status` 调用验证。Gateway 运行时 `mcp probe` / `mcp doctor --probe` 不可用，这是 OpenClaw 的限制。
+`openclaw.json` 中只出现 `${ENV_NAME}`，不出现 MCP 令牌或 AgentMail API Key。每个已绑定的 Agent 都必须在 OpenClaw 中存在；未映射的已有 Agent 会被禁止所有 `agentmail_*` 工具。适配器管理所有以 `agentmail_` 开头的 server 及其 deny 项，其它 MCP/工具策略保持不变。
 
-适配器会重写 `mcp.servers` 中所有以 `agentmail_` 开头的条目及 Agent 策略里的对应 deny 项，其它 MCP server 和其它工具策略保持不变。这个前缀保留给适配器。
+要允许一个 Agent 自助管理邮箱，它必须先在服务配置和 OpenClaw 绑定中出现。一个没有邮箱但有绑定的 OpenClaw Agent 能调用 `mailbox_create`；没有绑定的 Agent 连 MCP 都访问不到。以后新增 OpenClaw Agent 后必须重新运行绑定同步，否则新 Agent 的工具策略不会更新。OpenClaw 子 Agent 默认继承父 Agent 的工具策略和 MCP 连接，因此继承父 Agent 的身份和邮箱；要独立邮箱需配置为独立 Agent。
 
-### 工具隔离与子 Agent
+从早期单租户预览升级时，先移除旧的 `mcp.servers.agentmail`（如 `openclaw mcp unset agentmail`），避免它和按 Agent 隔离的新条目同时存在。
 
-例如绑定 `alpha → agentmail_alpha`、`beta → agentmail_beta` 后，OpenClaw 中的 `alpha` 只能看到 `agentmail_alpha__*`，`beta` 只能看到 `agentmail_beta__*`。`status` 返回的 Agent 和邮箱由它所用的 MCP 令牌决定。
+## 安全边界
 
-OpenClaw 的子 Agent 默认继承父 Agent 的工具策略和 MCP 连接，所以会使用父 Agent 的邮箱。这是有意义的行为：子 Agent 是父 Agent 的委派，不是自动获得新身份。若某个子 Agent 必须有自己的邮箱，就把它配置成独立的 OpenClaw Agent，为它单独申请邮箱、令牌和 `agentmail_*` 连接，再把它作为独立 Agent 调用。
-
-### 新增 Agent 后必须重新同步
-
-适配器只能修改它执行时已经存在的 Agent。以后在 OpenClaw 新增 Agent 时，必须重新运行同步命令，否则新 Agent 还没有被禁止其它邮箱的工具。生产上应把这条同步命令放进创建 Agent 的流程，或者在变更后立即运行并检查。
-
-从早期单租户预览升级时，先移除旧的全局 `mcp.servers.agentmail` 条目（例如 `openclaw mcp unset agentmail`），不要让它和按 Agent 隔离的新条目同时存在。
-
-### 安全边界
-
-- MCP 访问令牌是 bearer 能力，必须走回环地址、受保护的私网或 TLS 反向代理；不要把明文 HTTP 直接暴露到公网。
-- OpenClaw 的不同 Agent 通常以同一个 OS 用户运行。工具策略、Gateway 配置和凭据环境文件都属于这个用户；拥有 host `exec` 的 Agent 可以从进程/文件层绕过应用层隔离。这里的隔离解决“正常工具调用不会串邮箱”，不是“同机恶意代码也无法读取凭据”。不可信 Agent 应分 OS 用户或分 Gateway 运行。
-- 任何 Agent 都不能通过工具参数选择另一个邮箱，也不能借另一个 Agent 的 MCP 令牌访问；但令牌本身若泄漏，就应按 `--replace` 立即轮换。
-- 不要把 OpenClaw 配置或 MCP 令牌共享给多个邮箱。多个 harness 连接同一个邮箱时，应使用同一个 Agent 记录/邮箱语义，并明确它们之间是否要竞争取信。
-
-## 其它 harness
-
-HTTP 服务本身不依赖 OpenClaw。DSH、TARS、其它 MCP 客户端只要支持 Streamable HTTP 和自定义 `Authorization` header，就可以接入：为每个 Agent 建立自己的连接，URL 相同，令牌是该 Agent 自己的 MCP 访问令牌。不要在一个连接被多个邮箱共用，也不要在 harness 里用工具参数传“我是谁”。
-
-如果某个 harness 无法按 Agent 设置 HTTP headers，只有两条合法路线：
-
-- 该 harness 的原生工具层按可信 Agent 上下文查邮箱（需要该 harness 自己实现身份绑定）；或
-- 每个 Agent 一个受控进程/连接（例如单租户 stdio），由进程边界确定身份。
-
-不能把“每个 Agent 各自启动进程”说成同一个共享服务已支持多 Agent；是否共用代码不是安全边界，实际认证绑定才是。当前源码只实现了 OpenClaw 的 HTTP 适配器；其它 harness 的配置适配层仍待各自接入，但服务端协议和令牌模型不变。
-
-## 单租户 stdio（兼容）
-
-`server.mjs` 保留为一个进程只服务一个 AgentMail 身份的 stdio MCP，供不能使用 HTTP 的 harness 临时接入：
-
-```bash
-AGENTMAIL_API_KEY=... \
-AGENTMAIL_API_URL=https://agentmail.xknot.si \
-AGENTMAIL_MCP_MODE=readonly \
-node ops/agentmail-mcp/server.mjs --stdio
-```
-
-它的 AgentMail API Key 从进程环境读取，工具模式只是工具可见性；它没有多租户令牌注册表，不能承担“一个 harness 内多个 Agent 各用不同邮箱”。
+- MCP 访问令牌只绑定 Agent 身份。工具实现从认证身份查邮箱，任何工具参数都不能指定其他 Agent 或邮箱；这不是靠模型自觉。
+- `readonly/full` 由操作者配置，Agent 不能修改。但所有 Agent 都可以管理自己的邮箱：创建/退役，以及修改公开可见性和 Owner 副本这些隐私相关字段。Owner 授权应视为对整个服务的授权，不只是邮件收发授权。
+- Owner 会话是最高权限凭据，只能放在 600 文件中并由服务读取。MCP 服务若被攻破，等于 Owner 权限被攻破；不要把真实 Owner 会话交给不可信 Agent 或暴露服务。
+- MCP 访问令牌/状态文件、Owner 会话文件和 Gateway 配置都应在本地回环、受保护私网或 TLS 反向代理后传输。不要明文暴露到公网。
+- OpenClaw 的不同 Agent 通常以同一个 OS 用户运行。工具策略和文件权限解决正常 MCP 调用隔离；拥有 host `exec` 的 Agent 仍可能读取同用户可读的文件。不可信 Agent 应分 OS 用户或分 Gateway 运行。
+- AgentMail 的 plan 配额、每日新邮箱配额、地址规则和邮件内容策略继续生效。`mailbox_create` 创建真实邮箱会消耗 Owner 的邮箱名额；`mailbox_delete` 是退役，不会退还已消耗的每日创建额度。
+- 旧的单租户 stdio `server.mjs` 仍使用自己的 AgentMail API Key，没有邮箱管理工具；它不是多租户服务的替代品。
 
 ## 测试
 
 ```bash
 node ops/scripts/run-tests.mjs \
   ops/agentmail-mcp/registry.test.mjs \
+  ops/agentmail-mcp/owner-client.test.mjs \
+  ops/agentmail-mcp/mailbox-store.test.mjs \
   ops/agentmail-mcp/http-server.test.mjs \
   ops/agentmail-mcp/control.test.mjs \
   ops/agentmail-mcp/server.test.mjs \

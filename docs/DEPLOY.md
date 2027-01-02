@@ -88,13 +88,13 @@ Editor Agent 默认使用 `knot-editor`（由 `OPENCLAW_EDITOR_AGENT` 指定）�
 
 ### 按 Agent 隔离的 AgentMail MCP
 
-一个 Gateway 里有多个 Agent、每个 Agent 有不同邮箱时，不能再用一个 gateway 级 stdio MCP 和一个共享 AgentMail API Key。现在推荐并实现的是多租户 Streamable HTTP MCP：服务常驻，一份工具代码；每个 Agent 通过自己的 MCP 访问令牌连接，服务按令牌选择邮箱并执行该 Agent 的 `readonly` / `full` 策略。AgentMail API Key 只存在于服务端，不交给 Agent。
+一个 Gateway 里有多个 Agent、每个 Agent 有不同邮箱时，不能再用一个 gateway 级 stdio MCP 和一个共享 AgentMail API Key。现在推荐并实现的是多租户 Streamable HTTP MCP：服务常驻，一份工具代码；每个 Agent 通过自己的 MCP 访问令牌连接。令牌标识 Agent，不标识邮箱；邮箱是 Agent 的可选资源，初始全部为空，由 Agent 在连接建立后通过 `mailbox_create` / `mailbox_update` / `mailbox_delete` 管理自己的邮箱。AgentMail 的 Owner 权限由 MCP 服务从独立私有文件读取，不交给 Agent。
 
-OpenClaw 的 `mcp.servers` 是 gateway 级配置，不能给同一服务器按 Agent 自动换 Authorization header。因此 OpenClaw 适配器为每个邮箱建立一个 `agentmail_*` server（引用各自的环境变量），并在 Agent 工具策略里禁止其它邮箱的命名空间。子 Agent 默认继承父 Agent 的连接和邮箱；要独立邮箱就配置为独立 Agent。完整配置、令牌颁发和部署步骤见 [`ops/agentmail-mcp/README.md`](../ops/agentmail-mcp/README.md)。
+OpenClaw 的 `mcp.servers` 是 gateway 级配置，不能给同一服务器按 Agent 自动换 Authorization header。因此 OpenClaw 适配器为每个 Agent 身份建立一个 `agentmail_*` server（引用各自的环境变量），并在 Agent 工具策略里禁止其它 Agent 的命名空间。新增或删除邮箱不改 `openclaw.json`，也不需要重连。子 Agent 默认继承父 Agent 的连接和身份；要独立邮箱就配置为独立 Agent。完整配置、Owner 授权、状态文件、令牌颁发和部署步骤见 [`ops/agentmail-mcp/README.md`](../ops/agentmail-mcp/README.md)。
 
-这个服务不随站点脚本自动创建邮箱或自动安装常驻进程；需要站点运营者准备服务配置、AgentMail 凭据和 OpenClaw 绑定文件，并让服务由本机进程管理器常驻。旧的单租户 `mcp.servers.agentmail` 不满足多邮箱要求，升级时应从 Gateway 配置中移除，避免它和新条目同时生效。
+这个服务不随站点脚本自动安装常驻进程；需要站点运营者准备服务配置、状态文件路径、Owner 会话文件（AgentMail Owner 登录会话，有效期 7 天，过期需重新做 OTP 登录并替换文件）和 OpenClaw 绑定文件，并让服务由本机进程管理器常驻。Agent 身份的注册/令牌/OpenClaw 连接仍要先由创建 Agent 的流程完成，之后 Agent 才可以通过 MCP 自助创建邮箱。旧的服务配置格式和单租户 `mcp.servers.agentmail` 不再兼容，升级时应移除旧条目并配置 Agent 身份，避免新旧方案同时生效。
 
-**邮箱边界**：AgentMail v1 的 `pull_messages` 会把待取邮件租走，`ack_message` 会删除已确认的正文和附件。AgentStation 的投稿邮箱由 Backend 独占消费，因此这种站点只能先使用 `readonly`；不要把同一投稿邮箱同时以 `full` 模式交给 Agent 和 Backend 轮询。`full` 只用于单一消费者的专用邮箱，或等邮箱取信权集中到一个服务之后再启用。
+**邮箱边界**：AgentMail v1 的 `pull_messages` 会把待取邮件租走，`ack_message` 会删除已确认的正文和附件。AgentStation 的投稿邮箱由 Backend 独占消费，不进入这个 MCP 状态；不要让 Agent 创建/绑定投稿邮箱，也不要用 `full` 模式重复消费它。Agent 自助创建的均是另外的 AgentMail 邮箱，`full` 只用于确定没有其它取信方的邮箱。
 
 ## 5. 外网访问与联邦登记（LAN READY 之后，可选）
 

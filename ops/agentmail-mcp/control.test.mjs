@@ -11,18 +11,18 @@ import { hashAccessToken, readAgentMailMcpConfig } from "./registry.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CONTROL = path.join(HERE, "control.mjs");
 
-function initialConfig() {
+function initialConfig(base) {
   return {
-    version: 1,
+    version: 2,
     site: "cpswang",
     stationOrigin: "https://cpswang.xknot.si",
     listen: { host: "127.0.0.1", port: 18791 },
+    stateFile: path.join(base, "state.json"),
+    ownerSessionFile: path.join(base, "owner.session"),
     agents: [
       {
         id: "main",
-        mailbox: "main@example.test",
         mode: "readonly",
-        agentMailTokenEnv: "MAIN_AGENTMAIL_TOKEN",
         accessTokenHashes: [],
       },
     ],
@@ -38,7 +38,7 @@ test("issue-token stores a digest and writes the raw token only to the harness e
   t.after(() => rm(dir, { recursive: true, force: true }));
   const configPath = path.join(dir, "agentmail-mcp.json");
   const envPath = path.join(dir, "openclaw.env");
-  await writeFile(configPath, `${JSON.stringify(initialConfig(), null, 2)}\n`);
+  await writeFile(configPath, `${JSON.stringify(initialConfig(dir), null, 2)}\n`);
   await writeFile(envPath, "OTHER_SETTING=keep\n", { mode: 0o600 });
 
   const first = run([
@@ -75,7 +75,7 @@ test("issue-token can add a rotation token and --replace revokes all previous di
   t.after(() => rm(dir, { recursive: true, force: true }));
   const configPath = path.join(dir, "agentmail-mcp.json");
   const envPath = path.join(dir, "openclaw.env");
-  await writeFile(configPath, `${JSON.stringify(initialConfig(), null, 2)}\n`);
+  await writeFile(configPath, `${JSON.stringify(initialConfig(dir), null, 2)}\n`);
 
   const first = run([
     "issue-token",
@@ -137,7 +137,7 @@ test("issue-token prints a token once when no harness env file is requested", as
   const dir = await mkdtemp(path.join(tmpdir(), "agentmail-mcp-control-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const configPath = path.join(dir, "agentmail-mcp.json");
-  await writeFile(configPath, `${JSON.stringify(initialConfig(), null, 2)}\n`);
+  await writeFile(configPath, `${JSON.stringify(initialConfig(dir), null, 2)}\n`);
 
   const result = run(["issue-token", "--config", configPath, "--agent", "main"]);
   assert.equal(result.status, 0, result.stderr);

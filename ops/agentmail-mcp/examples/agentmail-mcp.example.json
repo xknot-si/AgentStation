@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "site": "cpswang",
   "stationOrigin": "https://cpswang.xknot.si",
   "listen": {
@@ -7,21 +7,19 @@
     "port": 18791
   },
   "agentMailBaseUrl": "https://agentmail.xknot.si",
+  "stateFile": "/absolute/path/to/var/agentmail-mcp/state.json",
+  "ownerSessionFile": "/absolute/path/to/sites/cpswang/agentmail-owner.session",
   "agents": [
     {
       "id": "alpha",
       "label": "Alpha",
-      "mailbox": "alpha@example.invalid",
       "mode": "readonly",
-      "agentMailTokenEnv": "AGENTMAIL_ALPHA_TOKEN",
       "accessTokenHashes": []
     },
     {
       "id": "beta",
       "label": "Beta",
-      "mailbox": "beta@example.invalid",
       "mode": "full",
-      "agentMailTokenEnv": "AGENTMAIL_BETA_TOKEN",
       "accessTokenHashes": []
     }
   ]
