@@ -6,9 +6,9 @@
   "commonSkills": [],
   "agents": [
     {
-      "id": "knot-intel",
-      "employee": "Intel",
-      "skills": ["knot-intel"],
+      "id": "knot-editor",
+      "employee": "Editor",
+      "skills": ["knot-editor"],
       "allowAgents": []
     },
     {

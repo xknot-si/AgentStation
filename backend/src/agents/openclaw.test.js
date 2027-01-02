@@ -159,7 +159,7 @@ test("OpenClaw log lines do not reach the notification", () => {
     [
       "[provider-transport-fetch] [model-fetch] response provider=kimi model=x status=200 elapsedMs=42",
       "[agent/embedded] embedded run agent end: runId=1 isError=true error=The AI service couldn't accept this request.",
-      "[diagnostic] lane task error: lane=session:agent:knot-intel:main",
+      "[diagnostic] lane task error: lane=session:agent:knot-editor:main",
     ].join("\n")
   );
   assert.doesNotMatch(detail, /provider-transport-fetch/);
@@ -282,15 +282,15 @@ async function fakeOpenclaw(body) {
 const INTEL_ID = "77777777-7777-4777-8777-777777777777";
 
 async function withAgent(bin, run) {
-  const before = { agent: process.env.OPENCLAW_INTEL_AGENT, bin: process.env.OPENCLAW_BIN, prune: process.env.OPENCLAW_PRUNE_SESSIONS };
-  process.env.OPENCLAW_INTEL_AGENT = "knot-intel";
+  const before = { agent: process.env.OPENCLAW_EDITOR_AGENT, bin: process.env.OPENCLAW_BIN, prune: process.env.OPENCLAW_PRUNE_SESSIONS };
+  process.env.OPENCLAW_EDITOR_AGENT = "knot-editor";
   process.env.OPENCLAW_BIN = bin;
   process.env.OPENCLAW_PRUNE_SESSIONS = "0";
   try {
     return await run();
   } finally {
-    if (before.agent === undefined) delete process.env.OPENCLAW_INTEL_AGENT;
-    else process.env.OPENCLAW_INTEL_AGENT = before.agent;
+    if (before.agent === undefined) delete process.env.OPENCLAW_EDITOR_AGENT;
+    else process.env.OPENCLAW_EDITOR_AGENT = before.agent;
     if (before.bin === undefined) delete process.env.OPENCLAW_BIN;
     else process.env.OPENCLAW_BIN = before.bin;
     if (before.prune === undefined) delete process.env.OPENCLAW_PRUNE_SESSIONS;
@@ -414,17 +414,17 @@ test("only finished review sessions are swept, and only when stale", () => {
   const now = 1_800_000_000_000;
   const keys = staleReviewKeys(
     [
-      { key: "agent:knot-intel:review-old-1-aaaa", updatedAt: now - 2 * 60 * 60 * 1000 },
-      { key: "agent:knot-intel:review-fresh-1-bbbb", updatedAt: now - 60_000 },
-      { key: "agent:knot-intel:main", updatedAt: now - 30 * 24 * 60 * 60 * 1000 },
-      { key: "agent:knot-intel:cron:abc", updatedAt: now - 30 * 24 * 60 * 60 * 1000 },
-      { key: "agent:knot-intel:intel-abc", updatedAt: now - 30 * 24 * 60 * 60 * 1000 },
+      { key: "agent:knot-editor:review-old-1-aaaa", updatedAt: now - 2 * 60 * 60 * 1000 },
+      { key: "agent:knot-editor:review-fresh-1-bbbb", updatedAt: now - 60_000 },
+      { key: "agent:knot-editor:main", updatedAt: now - 30 * 24 * 60 * 60 * 1000 },
+      { key: "agent:knot-editor:cron:abc", updatedAt: now - 30 * 24 * 60 * 60 * 1000 },
+      { key: "agent:knot-editor:intel-abc", updatedAt: now - 30 * 24 * 60 * 60 * 1000 },
       { key: 42, updatedAt: 0 },
       null,
     ],
     now
   );
-  assert.deepEqual(keys, ["agent:knot-intel:review-old-1-aaaa"]);
+  assert.deepEqual(keys, ["agent:knot-editor:review-old-1-aaaa"]);
 });
 
 // 交回来的东西连宽松解析都救不回来时，错误必须是 agent_bad_json。

@@ -474,7 +474,7 @@ const PLATFORM_KEYS = [
     group: "mail",
     type: "bool",
     default: 0,
-    desc: "1 表示开启邮件投稿：Backend 定时从配置的投稿来源取信，先做固定投稿规格过滤；不合规的确认后丢弃并回固定投稿指南，合规的写入一条不公开的待审记录，由 Editor Agent 判断是否是可发表且质量达标的投稿并排版；通过后才建立或关联发件人账号并公开为 post。配置了 AgentMail 令牌时用 AgentMail pull API（AgentMail 收信后会删掉 Maildir，普通 IMAP 读不到），否则用 IMAP_HOST；还需 OPENCLAW_INTEL_AGENT 非空；0 关闭轮询。",
+    desc: "1 表示开启邮件投稿：Backend 定时从配置的投稿来源取信，先做固定投稿规格过滤；不合规的确认后丢弃并回固定投稿指南，合规的写入一条不公开的待审记录，由 Editor Agent 判断是否是可发表且质量达标的投稿并排版；通过后才建立或关联发件人账号并公开为 post。配置了 AgentMail 令牌时用 AgentMail pull API（AgentMail 收信后会删掉 Maildir，普通 IMAP 读不到），否则用 IMAP_HOST；还需 OPENCLAW_EDITOR_AGENT 非空；0 关闭轮询。",
   },
   {
     key: "KNOT_EDITOR_EMAIL_MAILBOX",
@@ -731,7 +731,7 @@ const PLATFORM_KEYS = [
     max: 4,
     desc: "同一条记录里同时转写几张图片。",
   },
-  { key: "OPENCLAW_INTEL_AGENT", group: "agent", type: "string", default: "knot-intel", desc: "情报智能体名。" },
+  { key: "OPENCLAW_EDITOR_AGENT", group: "agent", type: "string", default: "knot-editor", desc: "Editor 智能体名。" },
   { key: "OPENCLAW_TRANSLATE_AGENT", group: "agent", type: "string", default: "knot-translate", desc: "翻译智能体名。" },
   {
     key: "OPENCLAW_TRANSLATE_TIMEOUT",
@@ -1127,7 +1127,7 @@ export function checkSite(env) {
       continue;
     }
     if (RETIRED_KEYS.has(key)) {
-      warnings.push(`${key} 已经删除（Linux 实例主机专用的项，main 只支持 macOS + launchd），这一行可以删掉。`);
+      warnings.push(`${key} 已经删除，这一行可以删掉。`);
       continue;
     }
     warnings.push(`${key} 不在 packages/knot-config/src/schema.mjs 里，可能拼错了，或者已经废弃。`);
@@ -1138,11 +1138,11 @@ export function checkSite(env) {
 // 这些键只属于开发机，实例主机的运行时文件里出现就是配错了。
 export const FORBIDDEN_PLATFORM_KEYS = ["KNOT_DEPLOY_SSH", "KNOT_DEPLOY_SSH_KEY"];
 
-// 已经删掉的键：main 只保留 macOS + launchd，Linux 实例主机连同它的两个配置项一起
-// 从这个仓库移走。旧机器的 platform.env 里可能还留着，部署时静默清掉并说一句；
+// 已经删掉的键：早期 Linux 实例主机专用的系统服务配置，以及 Editor Agent 改名后
+// 废弃的 OPENCLAW_INTEL_AGENT。旧机器的 platform.env 里可能还留着，部署时静默清掉并说一句；
 // site.env 是运维手写的，不代改，只在 check 里说清「这一行已经没用，可以删掉」。
 // 与 FORBIDDEN_PLATFORM_KEYS 分开：那张表是「从来不该写在这里」，这张是「写过、后来删了」。
-export const RETIRED_PLATFORM_KEYS = ["KNOT_SYSTEMD_DIR", "KNOT_SERVICE_USER"];
+export const RETIRED_PLATFORM_KEYS = ["KNOT_SYSTEMD_DIR", "KNOT_SERVICE_USER", "OPENCLAW_INTEL_AGENT"];
 const RETIRED_KEYS = new Set(RETIRED_PLATFORM_KEYS);
 
 // 实例运行时文件校验：类型、未知键、跨机泄露、权限。
@@ -1160,7 +1160,7 @@ export function checkPlatform(text, { mode = null } = {}) {
     }
     if (!known.has(key)) {
       if (RETIRED_KEYS.has(key)) {
-        warnings.push(`${key} 已经删除（Linux 实例主机专用的项），这一行可以删掉；下次部署会从这份文件里清掉。`);
+        warnings.push(`${key} 已经删除，这一行可以删掉；下次部署会从这份文件里清掉。`);
       } else {
         warnings.push(`${key} 不在实例运行时配置的登记表里，可能拼错了，或者已经废弃。`);
       }

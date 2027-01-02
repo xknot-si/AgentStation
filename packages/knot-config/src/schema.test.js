@@ -421,6 +421,11 @@ test("retired keys say they are gone instead of looking like a typo", () => {
   assert.ok(platform.warnings.some((message) => message.includes("KNOT_SYSTEMD_DIR") && message.includes("已经删除")));
   assert.ok(!platform.warnings.some((message) => message.includes("可能拼错了")));
 
+  const renamed = checkPlatform("OPENCLAW_INTEL_AGENT=knot-intel\nDATABASE_URL=postgres://knot@127.0.0.1:5433/knot\n");
+  assert.deepEqual(renamed.errors, []);
+  assert.ok(renamed.warnings.some((message) => message.includes("OPENCLAW_INTEL_AGENT") && message.includes("已经删除")));
+  assert.ok(!renamed.warnings.some((message) => message.includes("可能拼错了")));
+
   const site = checkSite({
     KNOT_ADMIN_EMAIL: "admin@example.com",
     KNOT_BACKUP_DIR: "/backups",

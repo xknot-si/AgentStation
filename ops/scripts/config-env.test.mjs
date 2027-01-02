@@ -59,6 +59,17 @@ test("写运行时配置时清掉已删除的 Linux 键，并说一句为什么"
   assert.doesNotMatch(text, /^KNOT_SERVICE_USER=/m);
 });
 
+test("Editor Agent 改名后，部署会把旧环境键迁到 OPENCLAW_EDITOR_AGENT", async () => {
+  const { root, platform } = await deployRoot(["OPENCLAW_INTEL_AGENT=knot-intel"]);
+  const result = runEnv(root);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /已删除的键：OPENCLAW_INTEL_AGENT/);
+
+  const text = await readFile(platform, "utf8");
+  assert.doesNotMatch(text, /^OPENCLAW_INTEL_AGENT=/m);
+  assert.match(text, /^OPENCLAW_EDITOR_AGENT=knot-editor$/m);
+});
+
 test("没传 KNOT_NODE_BIN 时保留已经验过的绝对路径", async () => {
   // 手动跑 config.mjs env（补个邮箱）不该把部署时验过的 node 路径清空：
   // 服务脚本会退回 PATH 里的 node，launchd 下没有 /opt/homebrew/bin，就成了起不来。

@@ -635,7 +635,7 @@ export function startEmailSubmissionPoller({
 } = {}) {
   if (!enabled) return null;
   if (!intelAgentId()) {
-    errorLog("邮件投稿未开启：OPENCLAW_INTEL_AGENT 为空，Editor Agent 不在");
+    errorLog("邮件投稿未开启：OPENCLAW_EDITOR_AGENT 为空，Editor Agent 不在");
     return null;
   }
   const agentMail = agentMailSubmissionSettings(process.env);

@@ -43,7 +43,7 @@ function scaffold(options = {}) {
     0o600,
   );
   write(path.join(deploy, "sites", "demo", "platform.env"), "SMTP_PASS=hunter2\n", 0o600);
-  write(path.join(deploy, "sites", "demo", "agents", "knot-intel.env"), "API_KEY=abc\n", 0o600);
+  write(path.join(deploy, "sites", "demo", "agents", "knot-editor.env"), "API_KEY=abc\n", 0o600);
 
   write(path.join(home, ".openclaw", "openclaw.json"), "{}\n");
   write(path.join(home, ".openclaw", "credentials", "relay.secret"), "s3cret\n", 0o600);
@@ -89,7 +89,7 @@ test("config-only 快照收站点配置和 OpenClaw 状态", { skip: !HAS_RSYNC 
   const dest = path.join(ctx.backups, stamp);
 
   assert.equal(readFileSync(path.join(dest, "sites", "demo", "platform.env"), "utf8"), "SMTP_PASS=hunter2\n");
-  assert.ok(existsSync(path.join(dest, "sites", "demo", "agents", "knot-intel.env")));
+  assert.ok(existsSync(path.join(dest, "sites", "demo", "agents", "knot-editor.env")));
   assert.ok(existsSync(path.join(dest, "openclaw", "openclaw.json")));
   assert.ok(existsSync(path.join(dest, "openclaw", "credentials", "relay.secret")));
   assert.ok(existsSync(path.join(dest, "openclaw", "agents", "knot-admin", "agent", "memory.sqlite")));
@@ -197,11 +197,11 @@ test("OpenClaw 备份跟随 OPENCLAW_STATE_DIR 的隔离目录", { skip: !HAS_RS
   const ctx = scaffold();
   const alt = path.join(ctx.home, ".openclaw-taiwan");
   write(path.join(alt, "openclaw.json"), '{"marker":"isolated"}\n');
-  write(path.join(alt, "agents", "knot-intel", "agent", "memory.sqlite"), "isolated-db\n");
+  write(path.join(alt, "agents", "knot-editor", "agent", "memory.sqlite"), "isolated-db\n");
 
   run(ctx, { OPENCLAW_STATE_DIR: alt });
   const [stamp] = snapshotDirs(ctx.backups);
   const dest = path.join(ctx.backups, stamp);
   assert.match(readFileSync(path.join(dest, "openclaw", "openclaw.json"), "utf8"), /isolated/);
-  assert.ok(existsSync(path.join(dest, "openclaw", "agents", "knot-intel", "agent", "memory.sqlite")));
+  assert.ok(existsSync(path.join(dest, "openclaw", "agents", "knot-editor", "agent", "memory.sqlite")));
 });

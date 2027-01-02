@@ -23,7 +23,7 @@ import { CATEGORIES } from "../categories.js";
 import { emailSenderOf, emailSubmissionOf } from "../emailMeta.js";
 
 export function intelAgentId() {
-  const id = String(process.env.OPENCLAW_INTEL_AGENT || "").trim();
+  const id = String(process.env.OPENCLAW_EDITOR_AGENT || "").trim();
   return id || null;
 }
 

@@ -1,5 +1,5 @@
 ---
-name: knot-intel
+name: knot-editor
 description: Editor Agent. Judge whether one inbound email is a publishable submission of sufficient quality and return a JSON verdict. On pass, write a category and a Markdown layout.
 ---
 

@@ -115,7 +115,7 @@ if [[ "${OPENCLAW_ENABLE_PROCESS:-}" != 1 ]]; then
   exit 0
 fi
 if [[ ! -f "$ENV_FILE" ]]; then
-  echo "缺少 ${ENV_FILE}，无法写入 OPENCLAW_INTEL_AGENT" >&2
+  echo "缺少 ${ENV_FILE}，无法写入 OPENCLAW_EDITOR_AGENT" >&2
   exit 1
 fi
 ensure_line() {
@@ -124,9 +124,9 @@ ensure_line() {
     printf '%s=%s\n' "$key" "$value" >>"$ENV_FILE"
   fi
 }
-ensure_line OPENCLAW_INTEL_AGENT knot-intel
+ensure_line OPENCLAW_EDITOR_AGENT knot-editor
 ensure_line OPENCLAW_TRANSLATE_AGENT knot-translate
 ensure_line OPENCLAW_BIN openclaw
 ensure_line OPENCLAW_PROCESS_TIMEOUT 120
 launchctl kickstart -k "gui/$(id -u)/$(knot_label platform)" 2>/dev/null || true
-echo "OK: Knot Backend 会调用 knot-intel 审核邮件投稿，调用 knot-translate 按需翻译卡片。"
+echo "OK: Knot Backend 会调用 knot-editor 审核邮件投稿，调用 knot-translate 按需翻译卡片。"
