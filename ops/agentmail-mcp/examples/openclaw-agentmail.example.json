@@ -1,0 +1,13 @@
+{
+  "url": "http://127.0.0.1:18791/mcp",
+  "agents": {
+    "alpha": {
+      "server": "agentmail_alpha",
+      "tokenEnv": "KNOT_AGENTMAIL_MCP_TOKEN_ALPHA"
+    },
+    "beta": {
+      "server": "agentmail_beta",
+      "tokenEnv": "KNOT_AGENTMAIL_MCP_TOKEN_BETA"
+    }
+  }
+}

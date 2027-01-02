@@ -7,7 +7,7 @@
 import { AgentMailError } from "./client.mjs";
 
 export const SERVER_NAME = "agentmail";
-export const SERVER_VERSION = "0.1.0";
+export const SERVER_VERSION = "0.2.0";
 export const MODES = ["readonly", "full"];
 
 const INVALID = "invalid_arguments";
@@ -138,6 +138,10 @@ export function buildAgentMailTools({ client, mode, context }) {
     server: { name: SERVER_NAME, version: SERVER_VERSION },
     mode,
     station,
+    ...(context?.agentId
+      ? { agent: { id: context.agentId, mailbox: context.mailbox || null } }
+      : {}),
+    ...(context?.multiTenant ? { multiTenant: true } : {}),
     ...(context?.release ? { release: context.release } : {}),
   };
 

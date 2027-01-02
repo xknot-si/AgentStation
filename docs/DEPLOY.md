@@ -86,15 +86,13 @@ OpenClaw 本身不提供模型。安装后还要配置模型 provider 与凭据�
 
 Editor Agent 默认使用 `knot-editor`（由 `OPENCLAW_EDITOR_AGENT` 指定）；旧的 `OPENCLAW_INTEL_AGENT` 已废弃，部署时会自动从 `platform.env` 清掉。Translation Agent 默认使用 `knot-translate`（由 `OPENCLAW_TRANSLATE_AGENT` 指定）。
 
-### 统一的 AgentMail MCP
+### 按 Agent 隔离的 AgentMail MCP
 
-OpenClaw Gateway 可以挂载一个 `agentmail` MCP，所有 Agent 和后续子 Agent 共用同一连接，不要为每个 Agent 单独复制配置。`platform.env` 的 `KNOT_AGENTMAIL_MCP` 控制：
+一个 Gateway 里有多个 Agent、每个 Agent 有不同邮箱时，不能再用一个 gateway 级 stdio MCP 和一个共享 AgentMail API Key。现在推荐并实现的是多租户 Streamable HTTP MCP：服务常驻，一份工具代码；每个 Agent 通过自己的 MCP 访问令牌连接，服务按令牌选择邮箱并执行该 Agent 的 `readonly` / `full` 策略。AgentMail API Key 只存在于服务端，不交给 Agent。
 
-- `off`（默认）：不挂载；部署同步时移除由本功能管理的 `mcp.servers.agentmail`。
-- `readonly`：只暴露身份、Receipts、事件、联系人、群组和发信前检查；不暴露取信、确认和发信。
-- `full`：额外暴露 `pull_messages`、`ack_message`、`renew_lease`、`send_message` 和联系人写入。
+OpenClaw 的 `mcp.servers` 是 gateway 级配置，不能给同一服务器按 Agent 自动换 Authorization header。因此 OpenClaw 适配器为每个邮箱建立一个 `agentmail_*` server（引用各自的环境变量），并在 Agent 工具策略里禁止其它邮箱的命名空间。子 Agent 默认继承父 Agent 的连接和邮箱；要独立邮箱就配置为独立 Agent。完整配置、令牌颁发和部署步骤见 [`ops/agentmail-mcp/README.md`](../ops/agentmail-mcp/README.md)。
 
-启用时 `ensure-openclaw.sh` 在 OpenClaw 的 gateway 级 `mcp.servers.agentmail` 写入启动器和非机密站点上下文；`ops/scripts/run-agentmail-mcp.sh` 启动时从 `platform.env` 读取 AgentMail API Key，凭据不进入 OpenClaw 配置或命令行。修改模式后重新部署或重跑 `ensure-openclaw.sh` 使配置生效，工具和协议细节见 [`ops/agentmail-mcp/README.md`](../ops/agentmail-mcp/README.md)。
+这个服务不随站点脚本自动创建邮箱或自动安装常驻进程；需要站点运营者准备服务配置、AgentMail 凭据和 OpenClaw 绑定文件，并让服务由本机进程管理器常驻。旧的单租户 `mcp.servers.agentmail` 不满足多邮箱要求，升级时应从 Gateway 配置中移除，避免它和新条目同时生效。
 
 **邮箱边界**：AgentMail v1 的 `pull_messages` 会把待取邮件租走，`ack_message` 会删除已确认的正文和附件。AgentStation 的投稿邮箱由 Backend 独占消费，因此这种站点只能先使用 `readonly`；不要把同一投稿邮箱同时以 `full` 模式交给 Agent 和 Backend 轮询。`full` 只用于单一消费者的专用邮箱，或等邮箱取信权集中到一个服务之后再启用。
 

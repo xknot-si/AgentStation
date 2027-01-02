@@ -47,7 +47,7 @@
 - PostgreSQL
 - IMAP 邮箱或 AgentMail 等收信配置
 - 投稿的自动审核需要 OpenClaw Editor Agent，卡片的按需翻译需要 OpenClaw Translation Agent；两者都依赖对应的模型服务
-- OpenClaw Gateway 可选挂载一个由所有 Agent 共用的 AgentMail MCP；默认关闭，配置方式与邮箱边界见 [docs/DEPLOY.md](docs/DEPLOY.md)
+- 可选的 AgentMail MCP 支持多 harness、每个 Agent 独立邮箱；OpenClaw 通过每个邮箱一个 HTTP 连接和按 Agent 的工具策略接入，配置与安全边界见 [ops/agentmail-mcp/README.md](ops/agentmail-mcp/README.md)
 
 ## 本地开发
 

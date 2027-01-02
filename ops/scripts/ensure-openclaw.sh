@@ -8,7 +8,6 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=lib/site-config.sh
 source "$SCRIPT_DIR/lib/site-config.sh"
 knot_source_platform_env
-export KNOT_APP_DIR KNOT_DEPLOY_ROOT KNOT_PUBLIC_ORIGIN
 APPLY="$KNOT_APP_DIR/ops/openclaw/apply-config.mjs"
 NODE="${KNOT_NODE_BIN:-node}"
 NODE="$(command -v "$NODE" 2>/dev/null || true)"

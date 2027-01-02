@@ -699,14 +699,6 @@ const PLATFORM_KEYS = [
     desc: "OpenClaw Gateway 端口。同一用户已有默认网关时，给隔离实例换一个端口（例如 18790）。",
   },
   {
-    key: "KNOT_AGENTMAIL_MCP",
-    group: "agent",
-    type: "enum",
-    values: ["off", "readonly", "full"],
-    default: "off",
-    desc: "在 OpenClaw gateway 层挂载 AgentMail MCP：off 关闭；readonly 只开放身份、投递记录、联系人、群组和发信前检查；full 另开放取信、确认、续租和发信。所有智能体继承同一挂载。投稿收信由 Backend 独占的站点只应使用 readonly；full 只用于专用邮箱或确认没有其它取信方。凭据由启动脚本从 platform.env 读取，不写进 OpenClaw 配置。",
-  },
-  {
     key: "OPENCLAW_PROCESS_TIMEOUT",
     group: "agent",
     type: "int",

@@ -70,18 +70,6 @@ test("Editor Agent 改名后，部署会把旧环境键迁到 OPENCLAW_EDITOR_AG
   assert.match(text, /^OPENCLAW_EDITOR_AGENT=knot-editor$/m);
 });
 
-test("AgentMail MCP 默认关闭，并保留操作者选择的只读模式", async () => {
-  const defaults = await deployRoot();
-  const first = runEnv(defaults.root);
-  assert.equal(first.status, 0, first.stderr);
-  assert.match(await readFile(defaults.platform, "utf8"), /^KNOT_AGENTMAIL_MCP=off$/m);
-
-  const readonly = await deployRoot(["KNOT_AGENTMAIL_MCP=readonly"]);
-  const second = runEnv(readonly.root);
-  assert.equal(second.status, 0, second.stderr);
-  assert.match(await readFile(readonly.platform, "utf8"), /^KNOT_AGENTMAIL_MCP=readonly$/m);
-});
-
 test("没传 KNOT_NODE_BIN 时保留已经验过的绝对路径", async () => {
   // 手动跑 config.mjs env（补个邮箱）不该把部署时验过的 node 路径清空：
   // 服务脚本会退回 PATH 里的 node，launchd 下没有 /opt/homebrew/bin，就成了起不来。
