@@ -17,6 +17,10 @@ export const DEFAULT_MAX_BODY_BYTES = 16 * 1024 * 1024;
 
 const ACCESS_TOKEN_HASH = /^[0-9a-f]{64}$/;
 const AGENT_ID = /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$/;
+const NOTIFY_COMMAND_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
+const SESSION_KEY = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const NOTIFY_PLACEHOLDERS = new Set(["agentId", "sessionKey"]);
 const TOP_LEVEL_KEYS = new Set([
   "version",
   "site",
@@ -29,10 +33,14 @@ const TOP_LEVEL_KEYS = new Set([
   "release",
   "ownerSessionFile",
   "stateFile",
+  "notifications",
   "agents",
 ]);
 const LISTEN_KEYS = new Set(["host", "port"]);
-const AGENT_KEYS = new Set(["id", "label", "mode", "accessTokenHashes"]);
+const NOTIFICATIONS_KEYS = new Set(["intervalSeconds", "commands"]);
+const NOTIFY_COMMAND_KEYS = new Set(["command", "args", "env", "timeoutSeconds"]);
+const AGENT_KEYS = new Set(["id", "label", "mode", "accessTokenHashes", "notify"]);
+const NOTIFY_KEYS = new Set(["command", "sessionKey"]);
 
 function isObject(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -82,6 +90,69 @@ function boundedInteger(value, label, { min, max, fallback }) {
     throw new TypeError(`${label} must be an integer from ${min} to ${max}`);
   }
   return value;
+}
+
+function commandArgs(value, label) {
+  if (!Array.isArray(value)) throw new TypeError(`${label} must be an array`);
+  return value.map((argument, index) => {
+    if (typeof argument !== "string") throw new TypeError(`${label}[${index}] must be a string`);
+    for (const match of argument.matchAll(/\{([^{}]+)\}/g)) {
+      if (!NOTIFY_PLACEHOLDERS.has(match[1])) {
+        throw new TypeError(`${label}[${index}] has unsupported placeholder {${match[1]}}`);
+      }
+    }
+    const remainder = argument.replace(/\{(agentId|sessionKey)\}/g, "");
+    if (remainder.includes("{") || remainder.includes("}")) {
+      throw new TypeError(`${label}[${index}] has a malformed placeholder`);
+    }
+    return argument;
+  });
+}
+
+function commandEnv(value, label) {
+  if (value === undefined) return {};
+  assertObject(value, label);
+  const env = {};
+  for (const [key, raw] of Object.entries(value)) {
+    if (!ENV_NAME.test(key)) throw new TypeError(`${label}.${key} is not a valid environment name`);
+    if (typeof raw !== "string") throw new TypeError(`${label}.${key} must be a string`);
+    env[key] = raw;
+  }
+  return env;
+}
+
+function parseNotifications(value) {
+  if (value === undefined) return undefined;
+  assertObject(value, "notifications");
+  assertKnownKeys(value, NOTIFICATIONS_KEYS, "notifications");
+  const intervalSeconds = boundedInteger(value.intervalSeconds, "notifications.intervalSeconds", {
+    min: 5,
+    max: 3600,
+    fallback: 15,
+  });
+  assertObject(value.commands, "notifications.commands");
+  const entries = Object.entries(value.commands);
+  if (entries.length === 0) throw new TypeError("notifications.commands must not be empty");
+  const commands = {};
+  for (const [name, input] of entries) {
+    if (!NOTIFY_COMMAND_NAME.test(name)) {
+      throw new TypeError(`notifications.commands.${name} is not a valid command name`);
+    }
+    const label = `notifications.commands.${name}`;
+    assertObject(input, label);
+    assertKnownKeys(input, NOTIFY_COMMAND_KEYS, label);
+    commands[name] = {
+      command: nonEmptyString(input.command, `${label}.command`),
+      args: commandArgs(input.args ?? [], `${label}.args`),
+      env: commandEnv(input.env, `${label}.env`),
+      timeoutSeconds: boundedInteger(input.timeoutSeconds, `${label}.timeoutSeconds`, {
+        min: 1,
+        max: 3600,
+        fallback: 600,
+      }),
+    };
+  }
+  return { intervalSeconds, commands };
 }
 
 export function generateAccessToken() {
@@ -143,6 +214,7 @@ export function parseAgentMailMcpConfig(input) {
     throw new TypeError("stateFile and ownerSessionFile must be different files");
   }
 
+  const notifications = parseNotifications(input.notifications);
   const agentsInput = input.agents ?? [];
   if (!Array.isArray(agentsInput)) throw new TypeError("agents must be an array");
   const ids = new Set();
@@ -172,11 +244,37 @@ export function parseAgentMailMcpConfig(input) {
     });
 
     const displayLabel = optionalString(agent.label, `${label}.label`);
+    let notify;
+    if (agent.notify !== undefined) {
+      if (!notifications) throw new TypeError(`${label}.notify requires notifications.commands`);
+      assertObject(agent.notify, `${label}.notify`);
+      assertKnownKeys(agent.notify, NOTIFY_KEYS, `${label}.notify`);
+      const commandName = nonEmptyString(agent.notify.command, `${label}.notify.command`);
+      const command = notifications.commands[commandName];
+      if (!command) {
+        throw new TypeError(`${label}.notify.command references unknown command: ${commandName}`);
+      }
+      const sessionKeyInput = agent.notify.sessionKey;
+      const sessionKey = sessionKeyInput === undefined
+        ? undefined
+        : nonEmptyString(sessionKeyInput, `${label}.notify.sessionKey`);
+      if (sessionKey !== undefined && !SESSION_KEY.test(sessionKey)) {
+        throw new TypeError(`${label}.notify.sessionKey contains unsupported characters`);
+      }
+      if (command.args.some((arg) => arg.includes("{sessionKey}")) && !sessionKey) {
+        throw new TypeError(`${label}.notify.sessionKey is required by command ${commandName}`);
+      }
+      notify = {
+        command: commandName,
+        ...(sessionKey !== undefined ? { sessionKey } : {}),
+      };
+    }
     return {
       id,
       mode,
       accessTokenHashes,
       ...(displayLabel ? { label: displayLabel } : {}),
+      ...(notify ? { notify } : {}),
     };
   });
 
@@ -192,6 +290,7 @@ export function parseAgentMailMcpConfig(input) {
     ...(release ? { release } : {}),
     stateFile,
     ownerSessionFile,
+    ...(notifications ? { notifications } : {}),
     agents,
   };
 }

@@ -158,3 +158,94 @@ test("new access tokens are random and hash to the digest stored in config", () 
   assert.notEqual(hashAccessToken(first), hashAccessToken(second));
   assert.match(hashAccessToken(first), /^[0-9a-f]{64}$/);
 });
+
+test("notification commands are operator data and per-agent targets stay private", () => {
+  const config = fixture();
+  config.notifications = {
+    intervalSeconds: 15,
+    commands: {
+      openclaw: {
+        command: "/opt/homebrew/bin/openclaw",
+        args: ["agent", "--agent", "{agentId}", "--session-key", "{sessionKey}", "--message-file", "-"],
+        env: { OPENCLAW_GATEWAY_PORT: "18789" },
+        timeoutSeconds: 700,
+      },
+    },
+  };
+  config.agents[1].notify = { command: "openclaw", sessionKey: "agentmail-inbox" };
+
+  const parsed = parseAgentMailMcpConfig(config);
+  assert.equal(parsed.notifications.intervalSeconds, 15);
+  assert.deepEqual(parsed.notifications.commands.openclaw, {
+    command: "/opt/homebrew/bin/openclaw",
+    args: ["agent", "--agent", "{agentId}", "--session-key", "{sessionKey}", "--message-file", "-"],
+    env: { OPENCLAW_GATEWAY_PORT: "18789" },
+    timeoutSeconds: 700,
+  });
+  assert.deepEqual(parsed.agents[1].notify, {
+    command: "openclaw",
+    sessionKey: "agentmail-inbox",
+  });
+  assert.equal("notify" in parsed.agents[0], false);
+  assert.deepEqual(createAgentRegistry(parsed).agents[1], { id: "beta", mode: "full" });
+  assert.equal(JSON.stringify(parsed).includes("amm_"), false);
+});
+
+test("notification defaults and placeholder requirements are validated", () => {
+  const config = fixture();
+  config.notifications = {
+    commands: { wake: { command: "/bin/true", args: [] } },
+  };
+  config.agents[0].notify = { command: "wake" };
+  const parsed = parseAgentMailMcpConfig(config);
+  assert.equal(parsed.notifications.intervalSeconds, 15);
+  assert.deepEqual(parsed.notifications.commands.wake, {
+    command: "/bin/true",
+    args: [],
+    env: {},
+    timeoutSeconds: 600,
+  });
+  assert.deepEqual(parsed.agents[0].notify, { command: "wake" });
+
+  const noCommands = fixture();
+  noCommands.agents[0].notify = { command: "wake" };
+  assert.throws(() => parseAgentMailMcpConfig(noCommands), /requires notifications\.commands/);
+
+  const unknown = fixture();
+  unknown.notifications = { commands: { wake: { command: "/bin/true" } } };
+  unknown.agents[0].notify = { command: "missing" };
+  assert.throws(() => parseAgentMailMcpConfig(unknown), /unknown command/);
+
+  const missingSession = fixture();
+  missingSession.notifications = {
+    commands: { wake: { command: "/bin/true", args: ["{sessionKey}"] } },
+  };
+  missingSession.agents[0].notify = { command: "wake" };
+  assert.throws(() => parseAgentMailMcpConfig(missingSession), /sessionKey is required/);
+
+  const badPlaceholder = fixture();
+  badPlaceholder.notifications = {
+    commands: { wake: { command: "/bin/true", args: ["{mailboxKey}"] } },
+  };
+  assert.throws(() => parseAgentMailMcpConfig(badPlaceholder), /unsupported placeholder/);
+
+  const badEnv = fixture();
+  badEnv.notifications = {
+    commands: { wake: { command: "/bin/true", env: { "BAD-NAME": "value" } } },
+  };
+  assert.throws(() => parseAgentMailMcpConfig(badEnv), /not a valid environment name/);
+
+  const lowInterval = fixture();
+  lowInterval.notifications = {
+    intervalSeconds: 4,
+    commands: { wake: { command: "/bin/true" } },
+  };
+  assert.throws(() => parseAgentMailMcpConfig(lowInterval), /intervalSeconds/);
+
+  const badSession = fixture();
+  badSession.notifications = {
+    commands: { wake: { command: "/bin/true", args: ["{sessionKey}"] } },
+  };
+  badSession.agents[0].notify = { command: "wake", sessionKey: "bad key" };
+  assert.throws(() => parseAgentMailMcpConfig(badSession), /contains unsupported characters/);
+});

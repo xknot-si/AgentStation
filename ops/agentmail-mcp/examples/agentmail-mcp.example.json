@@ -7,6 +7,31 @@
     "port": 18791
   },
   "agentMailBaseUrl": "https://agentmail.xknot.si",
+  "notifications": {
+    "intervalSeconds": 15,
+    "commands": {
+      "openclaw": {
+        "command": "/opt/homebrew/bin/openclaw",
+        "args": [
+          "agent",
+          "--agent",
+          "{agentId}",
+          "--session-key",
+          "{sessionKey}",
+          "--message-file",
+          "-",
+          "--timeout",
+          "600",
+          "--json"
+        ],
+        "env": {
+          "OPENCLAW_STATE_DIR": "/Users/bot00/.openclaw",
+          "OPENCLAW_GATEWAY_PORT": "18789"
+        },
+        "timeoutSeconds": 660
+      }
+    }
+  },
   "stateFile": "/absolute/path/to/var/agentmail-mcp/state.json",
   "ownerSessionFile": "/absolute/path/to/sites/cpswang/agentmail-owner.session",
   "agents": [
@@ -20,7 +45,11 @@
       "id": "beta",
       "label": "Beta",
       "mode": "full",
-      "accessTokenHashes": []
+      "accessTokenHashes": [],
+      "notify": {
+        "command": "openclaw",
+        "sessionKey": "agentmail-inbox"
+      }
     }
   ]
 }

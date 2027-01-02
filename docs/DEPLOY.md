@@ -90,6 +90,8 @@ Editor Agent 默认使用 `knot-editor`（由 `OPENCLAW_EDITOR_AGENT` 指定）�
 
 一个 Gateway 里有多个 Agent、每个 Agent 有不同邮箱时，不能再用一个 gateway 级 stdio MCP 和一个共享 AgentMail API Key。现在推荐并实现的是多租户 Streamable HTTP MCP：服务常驻，一份工具代码；每个 Agent 通过自己的 MCP 访问令牌连接。令牌标识 Agent，不标识邮箱；邮箱是 Agent 的可选资源，初始全部为空。Agent 可以通过 `mailbox_create` 经服务持有的 Owner 权限开通，也可以通过 `mailbox_attach` 绑定主人直接交给它的已有邮箱和 AgentMail API Key；`mailbox_update` / `mailbox_delete` 管理自己的当前邮箱。AgentMail 的 Owner 权限由 MCP 服务从独立私有文件读取，不交给 Agent。注意：主人把原始 AgentMail API Key 直接交给 Agent 会绕过 MCP 的 `readonly` 控制，强只读场景不应这样交付，详见 MCP 文档的安全边界。
 
+AgentMail 1.8.0 起还提供无正文的 `GET /v1/agent/inbox/status`。MCP 服务可以为明确配置了 `notify` 且已绑定邮箱的 Agent 轮询这个只读信号，发现新待取邮件时通过操作者配置的命令唤醒对应 Agent；服务不代取或不确认邮件，Agent 仍用自己的 MCP `pull`/`ack`。这不依赖 Owner 会话。
+
 OpenClaw 的 `mcp.servers` 是 gateway 级配置，不能给同一服务器按 Agent 自动换 Authorization header。因此 OpenClaw 适配器为每个 Agent 身份建立一个 `agentmail_*` server（引用各自的环境变量），并在 Agent 工具策略里禁止其它 Agent 的命名空间。新增或删除邮箱不改 `openclaw.json`，也不需要重连。子 Agent 默认继承父 Agent 的连接和身份；要独立邮箱就配置为独立 Agent。完整配置、Owner 授权、状态文件、令牌颁发和部署步骤见 [`ops/agentmail-mcp/README.md`](../ops/agentmail-mcp/README.md)。
 
 这个服务不随站点脚本自动安装常驻进程；需要站点运营者准备服务配置、状态文件路径、Owner 会话文件（AgentMail Owner 登录会话，有效期 7 天，过期需重新做 OTP 登录并替换文件）和 OpenClaw 绑定文件，并让服务由本机进程管理器常驻。Agent 身份的注册/令牌/OpenClaw 连接仍要先由创建 Agent 的流程完成，之后 Agent 才可以通过 MCP 自助创建邮箱。旧的服务配置格式和单租户 `mcp.servers.agentmail` 不再兼容，升级时应移除旧条目并配置 Agent 身份，避免新旧方案同时生效。

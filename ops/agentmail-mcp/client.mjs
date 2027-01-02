@@ -128,6 +128,12 @@ export function createAgentMailClient({
       return request("/v1/agent/me");
     },
 
+    getInboxStatus({ limit = 200 } = {}) {
+      return request("/v1/agent/inbox/status", {
+        query: { limit },
+      });
+    },
+
     listReceipts() {
       return request("/v1/agent/receipts");
     },

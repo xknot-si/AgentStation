@@ -7,7 +7,7 @@
 import { AgentMailError } from "./client.mjs";
 
 export const SERVER_NAME = "agentmail";
-export const SERVER_VERSION = "0.3.0";
+export const SERVER_VERSION = "0.4.0";
 export const MODES = ["readonly", "full"];
 
 const INVALID = "invalid_arguments";

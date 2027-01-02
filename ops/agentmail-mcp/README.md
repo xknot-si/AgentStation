@@ -3,6 +3,7 @@
 这里有两个同源的实现：
 
 - **多租户 Streamable HTTP MCP（推荐）**：一个常驻服务服务多个 harness、多个 Agent。MCP 访问令牌只标识 Agent 身份；Agent 的邮箱是可选资源，可以在连接建立后通过 MCP 工具创建、修改、删除，不需要改 OpenClaw 配置或重连。
+- **可选的新邮件唤醒**：配置后，多租户服务每 15 秒读取 AgentMail 的无正文待取信号，发现新邮件时通过操作者配置的命令唤醒对应 Agent。Agent 仍使用自己的 MCP `pull`/`ack`，服务不代取、不代读、不代确认。
 - **单租户 stdio MCP（兼容保留）**：一个进程只对应一个 AgentMail 邮箱，适合只能启动 stdio 子进程的 harness。它没有邮箱管理工具，也不满足多 Agent 自助管理邮箱的要求。
 
 两种实现都不依赖 AgentStation 的数据库、Postgres 或 Backend，也不缓存邮件正文。
@@ -89,9 +90,10 @@ node ops/agentmail-mcp/control.mjs set-owner-session \
 | `agentMailBaseUrl` | AgentMail（含 Owner API）地址，默认 `https://agentmail.xknot.si` |
 | `agentMailTimeoutMs` | AgentMail 调用超时，默认 120000 ms |
 | `maxBodyBytes` | HTTP 请求体上限，默认 16 MiB |
+| `notifications` | 可选。新邮件唤醒：`intervalSeconds`（5–3600，默认 15）和 `commands`（命名唤醒命令） |
 | `stateFile` | 必填，绝对路径（或相对配置文件解析）；邮箱绑定和 AgentMail API Key 的持久状态 |
 | `ownerSessionFile` | 必填，绝对路径（或相对配置文件解析）；Owner 会话文件 |
-| `agents[]` | Agent 身份。每个有 `id`、`mode`（`readonly`/`full`）、可选 `label`、`accessTokenHashes` |
+| `agents[]` | Agent 身份。每个有 `id`、`mode`（`readonly`/`full`）、可选 `label`、`accessTokenHashes`；可选 `notify: {command, sessionKey}` 开启唤醒 |
 
 `agents` 可以为空，服务也能启动；此时没有任何 Agent 能认证。`agents` 中没有邮箱字段，也没有 AgentMail API Key 字段。一个 Agent 可以暂时没有 MCP 令牌摘要，稍后由 `control.mjs` 签发。
 
@@ -107,6 +109,19 @@ KNOT_DEPLOY_ROOT=/path/to/deploy KNOT_SITE=cpswang \
 首次使用通常会先准备一个 `stateFile` 路径（服务会在缺失时创建 600 文件和 700 父目录）和 `ownerSessionFile`。状态初始为 `{"version":1,"agents":{},"retired":[]}`。状态文件引用配置中不存在的 Agent 时会拒绝启动，避免删除配置后留下无人管理的邮箱绑定。
 
 协议是标准 Streamable HTTP：`POST /mcp`，无状态、不签发 session，使用 JSON 响应。`GET /mcp` 返回 405；`GET /healthz` 返回不含身份信息的探活结果。支持 `2025-06-18`、`2025-03-26` 和 `2024-11-05` 的 initialize 握手。
+
+## 新邮件唤醒（可选）
+
+MCP 协议本身不能让服务凭空启动一个空闲的 Agent。多租户服务因此提供一个可选的后台检查：使用已保存的 AgentMail API Key 调用 AgentMail **1.8.0+** 的 `GET /v1/agent/inbox/status`，如果某个已绑定邮箱出现此前没见过的待取邮件 ID，就执行站点配置的本地命令唤醒对应 Agent。未配置 `notifications` 时服务完全被动，不产生后台查询。
+
+- 只读信号，不调用 `pull` 或 `ack`，不包含正文、主题、发件人或附件；Agent 收到唤醒后仍通过自己的 MCP 工具取信、处理和确认。`readonly` 与 `full` 的权限不变。
+- 只检查同时出现在 `agents[].notify` 中且当前确实绑定了邮箱的 Agent。没有邮箱、未配置 `notify` 的 Agent 不会触发。
+- 通过 stdin 传入固定的唤醒提示，不拼入邮件内容。服务使用 `spawn` 直接执行命令，不经过 shell；`args` 中只支持 `{agentId}` 和 `{sessionKey}` 两个占位符。命令退出码为 0 才算唤醒成功。
+- 同一批待取邮件 ID 只唤醒一次；邮件被确认后 ID 从集合消失。去重状态在内存中，服务重启后如果邮件仍未处理，可能会再收到一次唤醒，Agent 应把唤醒当作可重复的通知。邮箱换绑或创建新邮箱会重置去重。唤醒失败不会把邮件标记为已通知，并按检查间隔开始指数退避，最长 5 分钟重试一次。
+- 唤醒命令及其 `env` 属于站点高权限配置，应与 MCP 配置一样保持 600 权限。服务不会把令牌或邮件正文写进唤醒提示或日志。
+- 只应对本服务及其 Agent 实际要消费的邮箱启用。AgentStation 的投稿邮箱由 Backend 及其 Editor Agent 流程独占消费，不要同时在该 MCP 中绑定并开启唤醒。
+
+OpenClaw 示例见 [`examples/agentmail-mcp.example.json`](examples/agentmail-mcp.example.json)。对应配置会在一个独立的持久会话 `agent:film:agentmail-inbox` 中运行 `openclaw agent`；该会话使用与 `film` 相同的 MCP 连接和工具策略。命令输出不用于投递回复，Agent 的业务动作仍通过 MCP 工具完成。启用或修改命令后需要重启 MCP 服务。
 
 ## 新增 Agent、签发连接令牌
 

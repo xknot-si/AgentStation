@@ -23,6 +23,7 @@ import { createOwnerClient, readOwnerSession } from "./owner-client.mjs";
 import { buildInstructions } from "./server.mjs";
 import { SERVER_VERSION, buildAgentMailTools } from "./tools.mjs";
 import { invokedDirectly } from "../scripts/lib/main-module.mjs";
+import { createMailboxNotifier } from "./notifier.mjs";
 
 const SERVICE = "knot-agentmail-mcp";
 const MAX_BATCH_ITEMS = 100;
@@ -149,6 +150,7 @@ export function createAgentMailMcpServer({
   const registry = createAgentRegistry(parsed);
   let store = null;
   let verified = false;
+  let notifier = null;
 
   async function getOwnerClient() {
     const session = await readOwnerSession(parsed.ownerSessionFile);
@@ -326,6 +328,10 @@ export function createAgentMailMcpServer({
         server.listen(parsed.listen.port, parsed.listen.host);
       });
       const address = server.address();
+      if (parsed.notifications && parsed.agents.some((agent) => agent.notify)) {
+        notifier = createMailboxNotifier({ config: parsed, store, fetchImpl });
+        notifier.start();
+      }
       return {
         host: parsed.listen.host,
         port: address.port,
@@ -334,6 +340,10 @@ export function createAgentMailMcpServer({
       };
     },
     async close() {
+      if (notifier) {
+        notifier.stop();
+        notifier = null;
+      }
       if (!server.listening) return;
       await new Promise((resolve) => server.close(resolve));
       server.closeIdleConnections?.();
@@ -366,8 +376,11 @@ async function main(argv = process.argv.slice(2)) {
   const agents = config.agents.length
     ? config.agents.map((agent) => `${agent.id}:${agent.mode}`).join(", ")
     : "none";
+  const notified = config.agents.filter((agent) => agent.notify).map((agent) => agent.id);
   process.stderr.write(
-    `[agentmail-mcp] listening on ${address.url}; agents: ${agents}; config: ${configPath}\n`
+    `[agentmail-mcp] listening on ${address.url}; agents: ${agents}; notifications: ${
+      notified.length ? `${config.notifications.intervalSeconds}s -> ${notified.join(", ")}` : "off"
+    }; config: ${configPath}\n`
   );
 
   let stopping = false;
