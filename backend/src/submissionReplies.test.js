@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   deliverSubmissionReply,
+  sendSubmissionGuide,
   syncSubmissionReplyDelivery,
+  submissionGuideMessage,
+  submissionMailboxAddress,
   submissionReplyEnabled,
   submissionReplyMessage,
   submissionReplyTitle,
@@ -287,4 +290,75 @@ test("mail replies need the mailbox feature and a working SMTP sender or AgentMa
       else process.env[key] = previous[key];
     }
   }
+});
+
+test("the submission mailbox is always the xknot.si domain prefix", () => {
+  assert.equal(submissionMailboxAddress({ PUBLIC_WEB_ORIGIN: "https://cpswang.xknot.si" }), "cpswang@xknot.si");
+  assert.equal(
+    submissionMailboxAddress({ PUBLIC_WEB_ORIGIN: "http://127.0.0.1:8081", MAIL_FROM: "site@example.com" }),
+    "site@example.com"
+  );
+  assert.equal(submissionMailboxAddress({ PUBLIC_WEB_ORIGIN: "not a url", IMAP_USER: "inbox@example.org" }), "inbox@example.org");
+});
+
+test("the fixed submission guide states the address and format rules", () => {
+  const guide = submissionGuideMessage({ site: { name: "example", mailbox: "cpswang@xknot.si" } });
+  assert.equal(guide.subject, "投稿指南 / Submission guide｜example");
+  assert.match(guide.text, /投稿邮箱：cpswang@xknot\.si/);
+  assert.match(guide.text, /「投稿｜」/);
+  assert.match(guide.text, /Submission:/);
+  assert.match(guide.text, /不少于 80 个字符/);
+  assert.match(guide.text, /Re:\/Fwd:/);
+  assert.match(guide.text, /请勿回复/);
+  assert.match(guide.text, /fixed automatic reply/);
+});
+
+test("the submission guide is sent as a threaded auto-reply without calling any agent", async () => {
+  const sent = [];
+  const mail = {
+    smtpReady: true,
+    async send(message) {
+      sent.push(message);
+    },
+  };
+  const result = await sendSubmissionGuide({
+    message: { messageId: "<m1@example.com>", from: [{ name: "Writer", address: "writer@example.com" }] },
+    messageKey: "<m1@example.com>",
+    env: {},
+    site: { name: "example", mailbox: "cpswang@xknot.si" },
+    mail,
+  });
+  assert.equal(result.status, "sent");
+  assert.equal(result.provider, "smtp");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].to, "writer@example.com");
+  assert.equal(sent[0].inReplyTo, "<m1@example.com>");
+  assert.deepEqual(sent[0].references, ["<m1@example.com>"]);
+  assert.equal(sent[0].headers["Auto-Submitted"], "auto-replied");
+  assert.equal(sent[0].headers["X-Auto-Response-Suppress"], "All");
+  assert.match(sent[0].text, /没有通过投稿格式检查/);
+});
+
+test("the submission guide uses an idempotent AgentMail reply when AgentMail is configured", async () => {
+  const sent = [];
+  const agentMail = {
+    async sendMessage(message) {
+      sent.push(message);
+      return { message_id: "msg_guide_1", status: "sent" };
+    },
+  };
+  const result = await sendSubmissionGuide({
+    message: { messageId: "<m2@example.com>", from: [{ name: "Writer", address: "writer@example.com" }] },
+    messageKey: "<m2@example.com>",
+    env: {},
+    site: { name: "example", mailbox: "cpswang@xknot.si" },
+    agentMail,
+  });
+  assert.equal(result.status, "sent");
+  assert.equal(result.provider, "agentmail");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].to, "writer@example.com");
+  assert.equal(sent[0].inReplyTo, "<m2@example.com>");
+  assert.match(sent[0].idempotencyKey, /^knot-submission-guide-[0-9a-f]{32}$/);
+  assert.match(sent[0].text, /Submission mailbox: cpswang@xknot\.si/);
 });

@@ -8,7 +8,7 @@
 
 ## 功能
 
-- 邮件投稿：一封邮件是一条投稿，正文和附件先进入隐藏的待审记录。
+- 邮件投稿：一封邮件是一条投稿；入口先做固定投稿规格过滤，不合规的确认后丢弃并回固定投稿指南（不调用 Agent），合规的正文和附件才进入隐藏的待审记录。
 - 审核：OpenClaw Editor Agent（默认 `knot-intel`）审核；通过后公开并回信，拒绝时回信说明原因。
 - 翻译：OpenClaw Translation Agent（默认 `knot-translate`）翻译公开卡片正文；长文按 Markdown 块并发翻译，新发布与最近卡片会后台预热，译文以 Markdown 按源文版本缓存。读者点击时优先命中缓存，不阻塞发布与阅读，也不替代原文。
 - 公开阅读：`/discover` 信息流、Paper Signal 纸面排版、Index 分类与话题筛选、图片/音频/视频、附件下载、分享链接与分享长图。
@@ -21,9 +21,11 @@
 ## 处理流程
 
 ```text
-投稿邮件 → IMAP / AgentMail → 隐藏的待审记录 → Editor Agent
-                                               ├─ 通过 → 公开并回信
-                                               └─ 拒绝 → 保持隐藏并回信
+投稿邮件 → IMAP / AgentMail → 固定投稿规格过滤
+                                ├─ 不合规 → 固定投稿指南回信，确认后丢弃
+                                └─ 合规 → 隐藏的待审记录 → Editor Agent
+                                                              ├─ 通过 → 公开并回信
+                                                              └─ 拒绝 → 保持隐藏并回信
 
 访客 → /discover ← PostgreSQL + 本机上传存储
 访客 → 卡片「翻译」→ Translation Agent（异步）→ translations 缓存

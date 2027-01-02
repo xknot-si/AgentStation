@@ -2,6 +2,7 @@
 // 这里由 Backend 在结果落库后给发件人回一封邮件：通过时给文章链接，真正的投稿
 // 未通过时给 Editor Agent 写下的原因，非投稿则解释原因并给出如何投稿的引导。
 
+import { createHash } from "node:crypto";
 import { truthy } from "@knot/config";
 import { loadBootstrapConfig } from "./config.js";
 import { readProfileSync } from "./profile.js";
@@ -14,6 +15,22 @@ import { agentMailSettings, createAgentMailApiClient } from "./agentMail.js";
 function singleLine(value, max = 200) {
   const text = String(value ?? "").replace(/\s+/g, " ").trim();
   return text.length > max ? text.slice(0, max) : text;
+}
+
+// 投稿邮箱固定为站点域名前段：https://cpswang.xknot.si → cpswang@xknot.si。
+// 没出现在 xknot.si 子域上的站点（内网、自定义域名）回退到 MAIL_FROM/IMAP_USER。
+export function submissionMailboxAddress(env = process.env) {
+  const origin = String(env.PUBLIC_WEB_ORIGIN || env.KNOT_PUBLIC_ORIGIN || "").trim();
+  try {
+    const host = origin ? new URL(origin).hostname.toLowerCase() : "";
+    if (host.endsWith(".xknot.si")) {
+      const label = host.slice(0, -".xknot.si".length);
+      if (/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label)) return `${label}@xknot.si`;
+    }
+  } catch {
+    // 地址写坏了就退到邮箱配置。
+  }
+  return normalizeEmail(env.MAIL_FROM || env.SMTP_FROM || env.IMAP_USER || "") || "";
 }
 
 function siteIdentity(env = process.env) {
@@ -31,7 +48,7 @@ function siteIdentity(env = process.env) {
     origin,
     locale: site?.locale || "zh-CN",
     contact: site?.contact || "",
-    mailbox: String(env.MAIL_FROM || env.SMTP_FROM || "").trim(),
+    mailbox: submissionMailboxAddress(env) || String(env.MAIL_FROM || env.SMTP_FROM || "").trim(),
   };
 }
 
@@ -147,11 +164,117 @@ export function submissionReplyMessage({
   return { subject: mailSubject, text: lines.join("\n") };
 }
 
+/** 投稿格式不合规时的固定自动回复；不调用模型，也不回显来信内容。 */
+export function submissionGuideMessage({ site = {} } = {}) {
+  const siteName = singleLine(site.name) || "Knot";
+  const mailbox = singleLine(site.mailbox, 254) || "the site's submission mailbox";
+  const lines = [
+    "你好：",
+    "",
+    "这是一封固定自动回复：你的邮件没有通过投稿格式检查，未进入编辑评审，也不会被发布。",
+    "",
+    `投稿邮箱：${mailbox}`,
+    "投稿规格：",
+    "1. 收件人写投稿邮箱，主题以「投稿｜」或「Submission:」开头，一封邮件只投一篇文章。",
+    "2. 正文写完整稿件（不少于 80 个字符），或附上完整稿件文件并写简短说明；可附 JPG/PNG/WebP/GIF/AVIF/BMP 图片或 PDF/DOCX/XLSX/PPTX/MD 文档。",
+    "3. 不要发送自动通知、Re:/Fwd: 讨论串回复、广告、空邮件或对拒收通知的回复。",
+    "",
+    "请按以上格式重新发送完整稿件。本信由系统自动发送，请勿回复。",
+    "",
+    "---",
+    "",
+    "Hello,",
+    "",
+    "This is a fixed automatic reply. Your message did not pass the submission format check, so it was not sent for editorial review and will not be published.",
+    "",
+    `Submission mailbox: ${mailbox}`,
+    "How to submit:",
+    "1. Send to the submission mailbox with a subject starting with \"Submission:\" (or Chinese \"投稿｜\"). One article per email.",
+    "2. Put the complete article in the message body (at least 80 characters), or attach the complete manuscript with a short cover note. Common image formats and PDF/DOCX/XLSX/PPTX/MD documents are accepted.",
+    "3. Automated notifications, Re:/Fwd: thread replies, advertising, empty mail and replies to this notice are not accepted.",
+    "",
+    "Please resend the complete submission in the required format. This is an automated message; please do not reply.",
+    "",
+    siteName,
+  ];
+  return { subject: `投稿指南 / Submission guide｜${siteName}`, text: lines.join("\n") };
+}
+
 async function remember(pool, intelId, submission, reply) {
   await pool.query(
     `UPDATE intel SET detail = COALESCE(detail, '{}'::jsonb) || $2::jsonb WHERE id = $1`,
     [intelId, JSON.stringify({ emailSubmission: submission, submissionReply: reply })]
   );
+}
+
+/**
+ * 给格式不合规的来信回一封固定投稿指南。只回模板，不建 intel、不调用 Editor。
+ * 发信失败只返回失败状态，不能让一封垃圾邮件卡住整个投稿轮询。
+ */
+export async function sendSubmissionGuide({
+  message,
+  messageKey = "",
+  env = process.env,
+  site = null,
+  agentMail = null,
+  mail = null,
+} = {}) {
+  const first = Array.isArray(message?.from) ? message.from[0] : message?.from;
+  const to = normalizeEmail(emailSenderOf({ from: first }).address);
+  if (!to) return null;
+  const settings = agentMailSettings(env);
+  const api = agentMail || (settings && truthy(env.KNOT_EDITOR_EMAIL_ENABLED) ? createAgentMailApiClient(settings) : null);
+  let smtp = mail;
+  if (!api) {
+    if (!smtp) {
+      if (!submissionReplyEnabled(env)) return null;
+      smtp = createMailClient(env);
+    }
+    if (smtp.smtpReady === false) return null;
+  }
+  const identity = site || siteIdentity(env);
+  const guide = submissionGuideMessage({ site: identity });
+  const originalMessageId = messageIdOf(message?.messageId || messageKey);
+  const thread = originalMessageId ? { inReplyTo: originalMessageId, references: [originalMessageId] } : {};
+  const seed = originalMessageId || `${to}\u0000${guide.subject}`;
+  const idempotencyKey = `knot-submission-guide-${createHash("sha256").update(seed).digest("hex").slice(0, 32)}`;
+  if (api) {
+    try {
+      const sent = await api.sendMessage({
+        to,
+        subject: guide.subject,
+        text: guide.text,
+        inReplyTo: originalMessageId,
+        idempotencyKey,
+      });
+      const apiStatus = String(sent?.status || "sent");
+      return {
+        status: apiStatus === "unknown" ? "unknown" : "sent",
+        provider: "agentmail",
+        receiptId: String(sent?.message_id || ""),
+      };
+    } catch (error) {
+      return {
+        status: "failed",
+        provider: "agentmail",
+        error: singleLine(error?.code || error?.status || error?.message || "mail_failed", 200),
+      };
+    }
+  }
+  try {
+    await smtp.send({
+      to,
+      ...guide,
+      ...thread,
+      headers: {
+        "Auto-Submitted": "auto-replied",
+        "X-Auto-Response-Suppress": "All",
+      },
+    });
+    return { status: "sent", provider: "smtp" };
+  } catch (error) {
+    return { status: "failed", provider: "smtp", error: singleLine(describeMailError(error), 200) };
+  }
 }
 
 /**

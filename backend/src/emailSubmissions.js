@@ -4,7 +4,9 @@
 // 判断它是不是一篇可以公开发表、质量达标的投稿。发件人姓名与地址直接记在记录上，
 // 不创建账号。通过后公开并回信；非投稿与低质量邮件只留在审核记录里，从不公开。
 //
-// 因此这条路径不另造一套发布逻辑，也不在邮件入口用主题、关键词之类的硬规则预判稿件。
+// 入口先做确定性投稿规格过滤（不调用模型）：不合规的确认后丢弃，并回一封固定
+// 投稿指南；合规的才进入待审队列。自动通知、自动回复、讨论串回复、黑名单发件人
+// 和超限来信都直接丢弃，不回指南，避免回信风暴和 Agent token 浪费。
 //
 // 去重靠邮件的 Message-ID（没有时用 uid/发件人/日期/主题/大小的摘要），记在
 // email_submissions。处理成功或失败都会记下来并标已读，错误不会让同一封信无限重试。
@@ -22,7 +24,8 @@ import { attachmentOpens } from "./readable.js";
 import { newStorageName } from "./uploads.js";
 import { intelAgentId } from "./agents/openclaw.js";
 import { agentMailSettings, createAgentMailApiClient } from "./agentMail.js";
-import { syncSubmissionReplyDelivery } from "./submissionReplies.js";
+import { classifySubmission, parseBlockedSenders } from "./submissionIntake.js";
+import { sendSubmissionGuide, submissionMailboxAddress, syncSubmissionReplyDelivery } from "./submissionReplies.js";
 
 // 一次轮询最多读几封。没处理完的仍是未读，下一次接着拿；不要一口气把邮箱拉空。
 export const EMAIL_SUBMISSION_LIMIT = 20;
@@ -36,6 +39,26 @@ const MIME_EXT = {
   "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
   "text/markdown": ".md",
 };
+
+function configLimit(env, key, fallback) {
+  const raw = String(env?.[key] ?? "").trim();
+  if (raw) {
+    const value = Number(raw);
+    if (Number.isFinite(value) && value >= 0) return Math.floor(value);
+  }
+  const declared = Number(keyEntry(key)?.default);
+  return Number.isFinite(declared) && declared >= 0 ? Math.floor(declared) : fallback;
+}
+
+function submissionLimits(env = process.env) {
+  return {
+    senderHourly: configLimit(env, "KNOT_EDITOR_EMAIL_SENDER_HOURLY_LIMIT", 6),
+    senderDaily: configLimit(env, "KNOT_EDITOR_EMAIL_SENDER_DAILY_LIMIT", 20),
+    globalHourly: configLimit(env, "KNOT_EDITOR_EMAIL_HOURLY_LIMIT", 60),
+    guideCooldownSeconds: configLimit(env, "KNOT_EDITOR_EMAIL_GUIDE_COOLDOWN_SECONDS", 86_400),
+    guideHourly: configLimit(env, "KNOT_EDITOR_EMAIL_GUIDE_HOURLY_LIMIT", 20),
+  };
+}
 
 function headerText(value, max) {
   const text = String(value || "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
@@ -186,12 +209,20 @@ export function agentMailSubmissionMessage(item) {
     uid: id,
     messageId: String(item?.message_id_header || item?.messageId || "").trim() || id,
     from: agentMailFrom(item?.from),
+    to: agentMailFrom(item?.to),
+    cc: agentMailFrom(item?.cc),
     subject: String(item?.subject || ""),
     text: typeof item?.text === "string" ? item.text : "",
     html: typeof item?.html === "string" ? item.html : "",
     date: String(item?.received_at || ""),
     size: Number(item?.size) || 0,
     attachments: agentMailAttachments(item?.attachments),
+    inReplyTo: String(item?.in_reply_to || item?.inReplyTo || "").trim(),
+    autoReplyFrom: String(item?.auto_reply_from || "").trim(),
+    // pull 响应里每封邮件自带租约令牌；ack 时必须原样带回，否则服务端返回
+    // lease_token_required，邮件会在租约到期后反复回到 pending。
+    leaseToken: String(item?.lease_token || ""),
+    leaseExpiresAt: String(item?.lease_expires_at || ""),
   };
 }
 
@@ -245,6 +276,9 @@ export function createAgentMailSubmissionClient({
         uid: message.uid,
         messageId: message.messageId,
         from: message.from,
+        to: message.to,
+        cc: message.cc,
+        inReplyTo: message.inReplyTo,
         date: message.date,
         subject: message.subject,
         size: message.size,
@@ -256,7 +290,11 @@ export function createAgentMailSubmissionClient({
     async markSeen(uid) {
       const id = String(uid || "");
       if (!id) return;
-      await request(`/v1/agent/messages/${encodeURIComponent(id)}/ack`, { method: "POST" });
+      const leaseToken = String(pulled.get(id)?.leaseToken || "");
+      await request(`/v1/agent/messages/${encodeURIComponent(id)}/ack`, {
+        method: "POST",
+        body: JSON.stringify({ lease_token: leaseToken }),
+      });
       pulled.delete(id);
     },
   };
@@ -310,24 +348,188 @@ export async function storeEmailAttachments(pool, { uploadDir, message, storeFil
   return { imageIds, fileIds, skipped, ignored: plan.ignored };
 }
 
+/** 查最近窗口里已进入审核队列的投稿数；返回空串表示未超限。 */
+async function submissionRateReason(pool, { sender, limits, current }) {
+  const active = limits.senderHourly > 0 || limits.senderDaily > 0 || limits.globalHourly > 0;
+  if (!active) return "";
+  const hourAgo = new Date(current.getTime() - 60 * 60 * 1000);
+  const dayAgo = new Date(current.getTime() - 24 * 60 * 60 * 1000);
+  const { rows } = await pool.query(
+    `SELECT
+       count(*) FILTER (WHERE created_at >= $1 AND lower(from_address) = lower($2))::int AS sender_hour,
+       count(*) FILTER (WHERE created_at >= $3 AND lower(from_address) = lower($2))::int AS sender_day,
+       count(*) FILTER (WHERE created_at >= $1)::int AS global_hour
+     FROM email_submissions`,
+    [hourAgo, sender, dayAgo]
+  );
+  const row = rows[0] || {};
+  if (limits.senderHourly > 0 && Number(row.sender_hour) >= limits.senderHourly) return "sender_hourly_limit";
+  if (limits.senderDaily > 0 && Number(row.sender_day) >= limits.senderDaily) return "sender_daily_limit";
+  if (limits.globalHourly > 0 && Number(row.global_hour) >= limits.globalHourly) return "global_hourly_limit";
+  return "";
+}
+
 /**
- * 跑一轮：读未读邮件，对每封尚未记过的信建一条 intel。
+ * 写一条轻量拒收审计（不存正文和附件），并按策略回固定投稿指南。
+ * 同一发件人在冷却窗口内已经收过指南就不再发；自动通知类根本不会走到这里。
+ */
+async function recordSubmissionRejection(pool, {
+  messageKey,
+  mailbox,
+  message,
+  sender = "",
+  reason,
+  replyEligible = false,
+  env = process.env,
+  current = new Date(),
+  log = () => {},
+  sendGuide = sendSubmissionGuide,
+  guideCooldownSeconds = 86_400,
+  guideHourlyLimit = 20,
+}) {
+  let guideStatus = "skipped";
+  let canSendGuide = Boolean(replyEligible && sender);
+  if (canSendGuide && guideCooldownSeconds > 0) {
+    try {
+      const { rows } = await pool.query(
+        `SELECT 1 FROM submission_intake
+         WHERE from_address = $1 AND guide_status IN ('sent', 'unknown') AND created_at > $2
+         LIMIT 1`,
+        [sender, new Date(current.getTime() - guideCooldownSeconds * 1000)]
+      );
+      if (rows.length) {
+        canSendGuide = false;
+        guideStatus = "cooldown";
+      }
+    } catch (error) {
+      // 查不到回执时宁可少回一封，也不冒回信风暴的风险。
+      canSendGuide = false;
+      log(`邮件投稿：查询投稿指南回执失败（${codeOf(error)}）`);
+    }
+  }
+  if (canSendGuide && guideHourlyLimit > 0) {
+    try {
+      const { rows } = await pool.query(
+        `SELECT count(*)::int AS guide_hour FROM submission_intake
+         WHERE guide_status IN ('sent', 'unknown') AND created_at > $1`,
+        [new Date(current.getTime() - 60 * 60 * 1000)]
+      );
+      if (Number(rows[0]?.guide_hour) >= guideHourlyLimit) {
+        canSendGuide = false;
+        guideStatus = "guide_budget";
+      }
+    } catch (error) {
+      canSendGuide = false;
+      log(`邮件投稿：查询投稿指南预算失败（${codeOf(error)}）`);
+    }
+  }
+  let auditId = null;
+  try {
+    const inserted = await pool.query(
+      `INSERT INTO submission_intake
+         (message_key, mailbox, from_address, subject, size_bytes, reason, guide_status)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       RETURNING id`,
+      [
+        String(messageKey || "").slice(0, 512),
+        mailbox,
+        sender || "",
+        headerText(message?.subject, 500),
+        Math.max(0, Math.trunc(Number(message?.size) || 0)),
+        reason,
+        canSendGuide ? "pending" : guideStatus,
+      ]
+    );
+    auditId = inserted.rows?.[0]?.id || null;
+  } catch (error) {
+    log(`邮件投稿：拦截记录写入失败（${codeOf(error)}）`);
+  }
+  let guideSent = false;
+  if (canSendGuide) {
+    let outcome = null;
+    try {
+      outcome = await sendGuide({ message, messageKey, env });
+    } catch (error) {
+      outcome = { status: "failed", error: codeOf(error) };
+    }
+    if (outcome?.status === "sent" || outcome?.status === "unknown") {
+      guideStatus = outcome.status;
+      guideSent = outcome.status === "sent";
+    } else if (outcome?.status === "failed") {
+      guideStatus = "failed";
+      log(`邮件投稿：投稿指南回信失败（${String(outcome.error || "mail_failed").slice(0, 120)}）`);
+    } else {
+      guideStatus = "skipped";
+    }
+    if (auditId) {
+      try {
+        await pool.query(`UPDATE submission_intake SET guide_status = $2 WHERE id = $1`, [auditId, guideStatus]);
+      } catch (error) {
+        log(`邮件投稿：投稿指南状态写入失败（${codeOf(error)}）`);
+      }
+    }
+  }
+  return { guideStatus, guideSent };
+}
+
+/**
+ * 跑一轮：读未读邮件，先做确定性投稿规格过滤，再对合规且未记过的信建一条 intel。
  * 返回计数供日志与测试看；任何一封出错都只记 failed，不影响其他邮件。
  * 这里只负责交进待审队列；是否公开由 Editor Agent 的终审结果决定。
  */
 export async function runEmailSubmissionCycle(
   pool,
-  { mail, uploadDir, mailbox = "INBOX", limit = EMAIL_SUBMISSION_LIMIT, now = () => new Date(), log = () => {}, post = createEmailIntel, storeFile = storeUploadedFile } = {}
+  {
+    mail,
+    uploadDir,
+    mailbox = "INBOX",
+    limit = EMAIL_SUBMISSION_LIMIT,
+    now = () => new Date(),
+    log = () => {},
+    post = createEmailIntel,
+    storeFile = storeUploadedFile,
+    env = process.env,
+    sendGuide = sendSubmissionGuide,
+    submissionAddress = "",
+    blockedSenders = null,
+    limits = null,
+  } = {}
 ) {
-  if (!mail || mail.imapReady === false) return { scanned: 0, posted: 0, recorded: 0, skipped: 0, failed: 0 };
+  const empty = { scanned: 0, posted: 0, recorded: 0, skipped: 0, failed: 0, rejected: 0, guideSent: 0 };
+  if (!mail || mail.imapReady === false) return empty;
+  const address = String(submissionAddress || submissionMailboxAddress(env) || "").trim();
+  const blocked = Array.isArray(blockedSenders)
+    ? blockedSenders
+    : parseBlockedSenders(env.KNOT_EDITOR_EMAIL_BLOCKED_SENDERS);
+  const rate = limits || submissionLimits(env);
+  const clock = now();
+  const current = clock instanceof Date ? clock : new Date(clock);
   const summaries = await mail.listMessages({ mailbox, limit, unreadOnly: true });
-  const result = { scanned: summaries.length, posted: 0, recorded: 0, skipped: 0, failed: 0 };
+  const result = { scanned: summaries.length, posted: 0, recorded: 0, skipped: 0, failed: 0, rejected: 0, guideSent: 0 };
   const markSeen = async (uid) => {
     try {
       await mail.markSeen(uid, { mailbox, seen: true });
     } catch (error) {
       log(`邮件投稿：标记已读失败（${codeOf(error)}）`);
     }
+  };
+  const reject = async (key, message, verdict) => {
+    const outcome = await recordSubmissionRejection(pool, {
+      messageKey: key,
+      mailbox,
+      message,
+      sender: verdict.sender || "",
+      reason: verdict.reason,
+      replyEligible: Boolean(verdict.replyEligible),
+      env,
+      current,
+      log,
+      sendGuide,
+      guideCooldownSeconds: rate.guideCooldownSeconds,
+      guideHourlyLimit: rate.guideHourly,
+    });
+    result.rejected += 1;
+    if (outcome?.guideSent) result.guideSent += 1;
   };
 
   for (const summary of summaries) {
@@ -353,6 +555,26 @@ export async function runEmailSubmissionCycle(
       await markSeen(summary.uid);
       continue;
     }
+
+    const text = typeof message?.text === "string" ? message.text : "";
+    const bodyText = text.trim() ? text : htmlToText(message?.html);
+    const verdict = classifySubmission(message, {
+      bodyText,
+      submissionAddress: address,
+      blockedSenders: blocked,
+    });
+    if (!verdict.accepted) {
+      await reject(key, message, verdict);
+      await markSeen(summary.uid);
+      continue;
+    }
+    const rateReason = await submissionRateReason(pool, { sender: verdict.sender, limits: rate, current });
+    if (rateReason) {
+      await reject(key, message, { sender: verdict.sender, reason: rateReason, replyEligible: false });
+      await markSeen(summary.uid);
+      continue;
+    }
+
     const claimed = await pool.query(
       `INSERT INTO email_submissions (message_key, mailbox, from_address, subject, status)
        VALUES ($1, $2, $3, $4, 'received')
@@ -432,8 +654,10 @@ export function startEmailSubmissionPoller({
     running = true;
     try {
       const counts = await runEmailSubmissionCycle(pool, { mail: client, uploadDir, mailbox, log });
-      if (counts.posted || counts.failed) {
-        log(`邮件投稿：收到 ${counts.scanned} 封，交审 ${counts.posted} 封，失败 ${counts.failed} 封`);
+      if (counts.posted || counts.failed || counts.rejected) {
+        log(
+          `邮件投稿：收到 ${counts.scanned} 封，交审 ${counts.posted} 封，失败 ${counts.failed} 封，拦截 ${counts.rejected} 封，回指南 ${counts.guideSent} 封`
+        );
       }
     } catch (error) {
       errorLog(`邮件投稿轮询出错（${codeOf(error)}）`);
