@@ -6,6 +6,7 @@
 // 手动执行：
 //   KNOT_SITE=<站点> KNOT_DEPLOY_ROOT=<部署根> node ops/scripts/entry-request.mjs
 import { existsSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { deployRootOf, readSiteEnv, resolveSitePaths } from "../config/sites.mjs";
@@ -154,6 +155,19 @@ function main(argv = process.argv.slice(2)) {
     publicKey = readFileSync(`${keyBase}.pub`, "utf8");
   } catch {
     publicKey = "";
+  }
+  // 旧部署或手工搬运可能只有私钥。ssh-keygen -y 只推导公钥，私钥内容不会
+  // 出现在输出里；带口令的私钥或坏文件在超时后按“没有公钥”处理。
+  if (!publicKey.trim() && existsSync(keyBase)) {
+    try {
+      publicKey = execFileSync("ssh-keygen", ["-y", "-f", keyBase], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 3000,
+      }).trim();
+    } catch {
+      publicKey = "";
+    }
   }
   process.stdout.write(
     formatEntryRequest({

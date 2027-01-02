@@ -110,6 +110,10 @@ TUNNEL_KEY_SRC=""
 if [[ -n "$TUNNEL_KEY_NAME" && -f "$KNOT_SITE_DIR/$TUNNEL_KEY_NAME" ]]; then
   TUNNEL_KEY_SRC="$KNOT_SITE_DIR/$TUNNEL_KEY_NAME"
 fi
+TUNNEL_PUB_SRC=""
+if [[ -n "$TUNNEL_KEY_SRC" && -f "$TUNNEL_KEY_SRC.pub" ]]; then
+  TUNNEL_PUB_SRC="$TUNNEL_KEY_SRC.pub"
+fi
 
 # KNOT_DEPLOY_SSH 留空 = 目标就是这台机器。开发者的 local 站点用它：
 # 构建后直接就地安装，不走 ssh/scp。部署根取 KNOT_DEPLOY_DIR。
@@ -193,6 +197,11 @@ if [[ "$LOCAL_DEPLOY" == 1 ]]; then
       echo "==> tunnel key → 本机 $DEPLOY_DIR/sites/$KNOT_SITE/$TUNNEL_KEY_NAME"
       cp "$TUNNEL_KEY_SRC" "$DEPLOY_DIR/sites/$KNOT_SITE/$TUNNEL_KEY_NAME"
       chmod 600 "$DEPLOY_DIR/sites/$KNOT_SITE/$TUNNEL_KEY_NAME"
+    fi
+    if [[ -n "$TUNNEL_PUB_SRC" && ! -f "$DEPLOY_DIR/sites/$KNOT_SITE/${TUNNEL_KEY_NAME}.pub" ]]; then
+      echo "==> tunnel public key → 本机 $DEPLOY_DIR/sites/$KNOT_SITE/${TUNNEL_KEY_NAME}.pub"
+      cp "$TUNNEL_PUB_SRC" "$DEPLOY_DIR/sites/$KNOT_SITE/${TUNNEL_KEY_NAME}.pub"
+      chmod 644 "$DEPLOY_DIR/sites/$KNOT_SITE/${TUNNEL_KEY_NAME}.pub"
     fi
   fi
   DEPLOY_ARGS=(--site "$KNOT_SITE" --deploy-root "$DEPLOY_DIR" --artifact "$ARTIFACT")
@@ -342,6 +351,14 @@ if [[ -n "$TUNNEL_KEY_SRC" ]]; then
   else
     echo "==> tunnel key → $KNOT_DEPLOY_SSH:$DEPLOY_DIR/$REMOTE_SITE/$TUNNEL_KEY_NAME"
     "${RUN_SSH[@]}" "$KNOT_DEPLOY_SSH" "install -m 600 /dev/null '$DEPLOY_DIR/$REMOTE_SITE/$TUNNEL_KEY_NAME' && cat > '$DEPLOY_DIR/$REMOTE_SITE/$TUNNEL_KEY_NAME'" <"$TUNNEL_KEY_SRC"
+  fi
+fi
+if [[ -n "$TUNNEL_PUB_SRC" ]]; then
+  if "${RUN_SSH[@]}" "$KNOT_DEPLOY_SSH" "test -f '$DEPLOY_DIR/$REMOTE_SITE/${TUNNEL_KEY_NAME}.pub'"; then
+    echo "==> 目标机已有 $REMOTE_SITE/${TUNNEL_KEY_NAME}.pub，保留"
+  else
+    echo "==> tunnel public key → $KNOT_DEPLOY_SSH:$DEPLOY_DIR/$REMOTE_SITE/${TUNNEL_KEY_NAME}.pub"
+    "${RUN_SSH[@]}" "$KNOT_DEPLOY_SSH" "install -m 644 /dev/null '$DEPLOY_DIR/$REMOTE_SITE/${TUNNEL_KEY_NAME}.pub' && cat > '$DEPLOY_DIR/$REMOTE_SITE/${TUNNEL_KEY_NAME}.pub'" <"$TUNNEL_PUB_SRC"
   fi
 fi
 

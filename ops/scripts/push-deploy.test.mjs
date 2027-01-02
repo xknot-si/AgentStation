@@ -32,7 +32,9 @@ test("首次部署的隧道私钥只认站点目录内的单层文件名", () =>
 test("首次部署会带 profile.json 与隧道私钥，目标机已有则保留", () => {
   assert.match(PUSH, /PROFILE_SRC="\$KNOT_SITE_DIR\/profile\.json"/);
   assert.match(PUSH, /TUNNEL_KEY_SRC="\$KNOT_SITE_DIR\/\$TUNNEL_KEY_NAME"/);
+  assert.match(PUSH, /TUNNEL_PUB_SRC="\$TUNNEL_KEY_SRC\.pub"/);
   assert.match(PUSH, /! -f "\$DEPLOY_DIR\/sites\/\$KNOT_SITE\/profile\.json"/);
   assert.match(PUSH, /test -f '\$DEPLOY_DIR\/\$REMOTE_SITE\/profile\.json'/);
   assert.match(PUSH, /test -f '\$DEPLOY_DIR\/\$REMOTE_SITE\/\$TUNNEL_KEY_NAME'/);
+  assert.match(PUSH, /test -f '\$DEPLOY_DIR\/\$REMOTE_SITE\/\$\{TUNNEL_KEY_NAME\}\.pub'/);
 });

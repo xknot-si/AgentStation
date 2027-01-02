@@ -56,7 +56,7 @@ KNOT_SITE_FILE="$PWD/sites/<站点>/site.env" \
 
 - 目标就是本机时把 `KNOT_DEPLOY_SSH` 留空。目标机是另一台 macOS 时填 `user@host` 并配好 SSH 登录；配置里的 `KNOT_DEPLOY_DIR` 是目标机上的路径。
 - 首次部署自动完成：安装到 `releases/<版本>`、`current` 切换、PostgreSQL init/start、数据库迁移、写入 `platform.env`、安装 LaunchAgent、探活。
-- 发布包只含代码；`sites/`、`var/`、`releases/` 不被覆盖。首次部署时 `push-deploy.sh` 会把本地的 `tunnel.env`、其中引用的单文件隧道私钥、`profile.json` 带到目标机（目标机已有则保留）。
+- 发布包只含代码；`sites/`、`var/`、`releases/` 不被覆盖。首次部署时 `push-deploy.sh` 会把本地的 `tunnel.env`、其中引用的单文件隧道私钥与 `.pub` 公钥、`profile.json` 带到目标机（目标机已有则保留）。
 - `KNOT_ADMIN_TOKEN` 在首次写 `platform.env` 时由部署脚本随机生成，之后沿用实例上的值。它不打印到日志，部署完到实例主机的 `sites/<站点>/platform.env` 读取；`/admin` 必须带它，且只应从本机或内网访问。
 
 ## 4. 首次部署后的邮件与智能体

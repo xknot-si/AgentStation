@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -58,7 +58,7 @@ test("缺少子域、资料或公钥时给出明确的待补项与生成命令",
   assert.match(text, /只提交 \.pub，私钥不要外发/);
 });
 
-test("脚本只读站点资料与 .pub，不读取平台密钥和私钥", () => {
+test("脚本输出不包含平台密钥与私钥内容", () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "knot-entry-request-"));
   const siteDir = path.join(root, "sites", "demo");
   mkdirSync(siteDir, { recursive: true });
@@ -115,6 +115,49 @@ test("脚本只读站点资料与 .pub，不读取平台密钥和私钥", () => 
   assert.match(result.stdout, /隧道公钥：ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIpublicdemo/);
   assert.doesNotMatch(result.stdout, /ssh-keygen/);
   assert.doesNotMatch(result.stdout, /PRIVATE-KEY-MARKER/);
+});
+
+test("缺少 .pub 时从现有隧道私钥推导公钥，输出不包含私钥内容", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "knot-entry-derive-"));
+  const siteDir = path.join(root, "sites", "demo");
+  mkdirSync(siteDir, { recursive: true });
+  writeFileSync(
+    path.join(siteDir, "site.env"),
+    "KNOT_PUBLIC_ORIGIN=https://demo.xknot.si\nKNOT_DOMAIN=demo.xknot.si\n",
+  );
+  writeFileSync(
+    path.join(siteDir, "profile.json"),
+    JSON.stringify({
+      formatVersion: 2,
+      site: {
+        name: "Demo Station",
+        tagline: "A demo.",
+        owner: "Alice",
+        contact: "alice@example.com",
+        region: "SG",
+        timezone: "Asia/Singapore",
+        tags: ["demo"],
+      },
+    }),
+  );
+  const key = path.join(siteDir, "tunnel_ed25519");
+  const generated = spawnSync(
+    "ssh-keygen",
+    ["-q", "-t", "ed25519", "-N", "", "-C", "knot-tunnel-demo", "-f", key],
+    { encoding: "utf8" },
+  );
+  if (generated.status !== 0) return;
+  unlinkSync(`${key}.pub`);
+
+  const result = spawnSync(process.execPath, [SCRIPT, "--site", "demo", "--deploy-root", root], {
+    encoding: "utf8",
+    env: { ...process.env, HOME: root, KNOT_DEPLOY_ROOT: root, KNOT_SITE: "demo" },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /隧道公钥：ssh-ed25519 /);
+  assert.doesNotMatch(result.stdout, /隧道公钥：尚未生成/);
+  assert.doesNotMatch(result.stdout, /PRIVATE KEY/);
+  assert.ok(!result.stdout.includes(readFileSync(key, "utf8").trim()));
 });
 
 test("部署收尾在缺少完整入口配置时调申请清单，不自动注册", () => {
