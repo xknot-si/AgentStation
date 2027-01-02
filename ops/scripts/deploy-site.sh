@@ -818,9 +818,26 @@ if [[ -n "${KNOT_DOMAIN:-}" ]] && knot_enabled KNOT_TUNNEL &&
 fi
 
 # 局域网里程碑：用实例自己的局域网 IPv4 地址探 /api/health，不依赖公网入口。
-LAN_STATUS="$("$KNOT_NODE_BIN" "$KNOT_APP_DIR/ops/scripts/lan-status.mjs" \
-  --bind-host "${KNOT_BIND_HOST:-127.0.0.1}" --port "$KNOT_PORT" \
-  --origin "${KNOT_PUBLIC_ORIGIN:-}" 2>/dev/null || true)"
+lan_probe() {
+  "$KNOT_NODE_BIN" "$KNOT_APP_DIR/ops/scripts/lan-status.mjs" \
+    --bind-host "${KNOT_BIND_HOST:-127.0.0.1}" --port "$KNOT_PORT" \
+    --origin "${KNOT_PUBLIC_ORIGIN:-}" --timeout-ms 2500 2>/dev/null || true
+}
+LAN_STATUS="$(lan_probe)"
+# 开启应用防火墙的 macOS 在 Backend 刚重启后的第一次局域网连接可能瞬时失败；
+# 本地探活已经通过，这里多给几次机会，避免把正常启动误报成 LAN 不可达。
+for attempt in 1 2 3; do
+  case "$LAN_STATUS" in
+    *"LAN_READY "*) break ;;
+    LOCAL_ONLY*) break ;;
+  esac
+  case "${KNOT_BIND_HOST:-127.0.0.1}" in
+    127.* | localhost | ::1 | "[::1]" | "") break ;;
+  esac
+  (( attempt >= 3 )) && break
+  sleep 1
+  LAN_STATUS="$(lan_probe)"
+done
 LAN_MILESTONE=0
 case "$LAN_STATUS" in
   *"LAN_READY "*) LAN_MILESTONE=1 ;;
