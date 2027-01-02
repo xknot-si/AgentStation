@@ -25,7 +25,8 @@ import { attachmentOpens } from "./readable.js";
 import { newStorageName } from "./uploads.js";
 import { intelAgentId } from "./agents/openclaw.js";
 import { agentMailSettings, createAgentMailApiClient } from "./agentMail.js";
-import { classifySubmission, parseBlockedSenders } from "./submissionIntake.js";
+import { classifySubmission } from "./submissionIntake.js";
+import { loadBlockedSenderPatterns } from "./submissionBlocks.js";
 import { sendSubmissionGuide, submissionMailboxAddress, syncSubmissionReplyDelivery } from "./submissionReplies.js";
 
 // 一次轮询最多读几封。没处理完的仍是未读，下一次接着拿；不要一口气把邮箱拉空。
@@ -504,7 +505,7 @@ export async function runEmailSubmissionCycle(
   const address = String(submissionAddress || submissionMailboxAddress(env) || "").trim();
   const blocked = Array.isArray(blockedSenders)
     ? blockedSenders
-    : parseBlockedSenders(env.KNOT_EDITOR_EMAIL_BLOCKED_SENDERS);
+    : await loadBlockedSenderPatterns(pool, env);
   const rate = limits || submissionLimits(env);
   const clock = now();
   const current = clock instanceof Date ? clock : new Date(clock);

@@ -6,8 +6,8 @@ import { fileURLToPath } from "node:url";
 import { assertSchemaVersion, SCHEMA_VERSION } from "./schema.js";
 
 test("the backend accepts only the current schema generation", async () => {
-  assert.equal(SCHEMA_VERSION, 4);
-  assert.equal(await assertSchemaVersion({ query: async () => ({ rows: [{ version: 4 }] }) }), 4);
+  assert.equal(SCHEMA_VERSION, 5);
+  assert.equal(await assertSchemaVersion({ query: async () => ({ rows: [{ version: 5 }] }) }), 5);
   await assert.rejects(
     () => assertSchemaVersion({ query: async () => ({ rows: [{ version: 3 }] }) }),
     /数据库结构版本不匹配/

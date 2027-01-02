@@ -7,11 +7,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { after, before } from "node:test";
 import { fileURLToPath } from "node:url";
+import express from "express";
 import pg from "pg";
 import { createEmailIntel, judgeIntel, resumePendingReviews } from "./intel.js";
 import { runEmailSubmissionCycle } from "./emailSubmissions.js";
 import { attachmentExtract } from "./extracts.js";
 import { blobPath } from "./storage.js";
+import { adminRouter } from "./routes/admin.js";
+import { addBlockedSenders, removeBlockedSender } from "./submissionBlocks.js";
 
 // 投稿从邮件进入到公开/回信的整条数据库链路。没有 PostgreSQL 时跳过，避免把
 // 其它平台的 npm test 变红；有 PostgreSQL 时用临时集群与伪 OpenClaw，不碰网络。
@@ -79,7 +82,7 @@ async function calls() {
 }
 
 async function resetDb() {
-  await pool.query("TRUNCATE intel, email_submissions, submission_intake, uploads, intel_files CASCADE");
+  await pool.query("TRUNCATE intel, email_submissions, submission_intake, submission_blocks, uploads, intel_files CASCADE");
   await writeFile(callsFile, "");
   delete process.env.KNOT_TEST_REPLY;
   delete process.env.KNOT_TEST_PROMPT_CAPTURE;
@@ -556,4 +559,87 @@ test("the normal enqueue path publishes without an external review call from the
     return result.rows[0]?.verdict === "passed" ? result.rows[0] : null;
   });
   assert.equal(row.is_public, true);
+});
+
+test("a block added in the admin layer applies on the next cycle, and removal lets mail through", { skip }, async () => {
+  await resetDb();
+  const added = await addBlockedSenders(pool, { patterns: "author@example.com", note: "flow test" });
+  assert.equal(added.length, 1);
+  assert.equal(added[0].pattern, "author@example.com");
+  const { mail } = fixture({ subject: "A blocked human submission", messageId: "<blocked-then-allowed@example.com>" });
+  const guides = [];
+  const common = {
+    mail,
+    uploadDir: path.join(root, "uploads"),
+    env: {},
+    submissionAddress: ADDRESS,
+    limits: NO_LIMITS,
+    sendGuide: async (args) => {
+      guides.push(args);
+      return { status: "sent" };
+    },
+    post: directPost(),
+  };
+  const first = await runEmailSubmissionCycle(pool, common);
+  assert.equal(first.rejected, 1);
+  assert.equal(first.guideSent, 1);
+  assert.equal(guides[0].reason, "blocked_sender");
+  const audit = await pool.query(`SELECT reason, guide_status FROM submission_intake`);
+  assert.deepEqual(audit.rows[0], { reason: "blocked_sender", guide_status: "sent" });
+
+  await removeBlockedSender(pool, added[0].id);
+  const second = await runEmailSubmissionCycle(pool, common);
+  assert.equal(second.rejected, 0);
+  assert.equal(second.posted, 1);
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM email_submissions WHERE status = 'posted'`)).rows[0].n, 1);
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM intel`)).rows[0].n, 1);
+});
+
+test("admin mail API manages blocklist entries and shows recent intake records", { skip }, async () => {
+  await resetDb();
+  const app = express();
+  app.use(express.json());
+  app.use("/api/admin", adminRouter({ pool, token: "secret", subscriptionEnabled: false }));
+  const server = await new Promise((resolve) => {
+    const listening = app.listen(0, "127.0.0.1", () => resolve(listening));
+  });
+  try {
+    const base = `http://127.0.0.1:${server.address().port}/api/admin/mail`;
+    const auth = { Authorization: "Bearer secret" };
+    let response = await fetch(base, { headers: auth });
+    assert.equal(response.status, 200);
+    let data = await response.json();
+    assert.deepEqual(data.blocked.managed, []);
+    assert.deepEqual(data.intake, []);
+
+    response = await fetch(`${base}/blocked`, {
+      method: "POST",
+      headers: { ...auth, "content-type": "application/json" },
+      body: JSON.stringify({ patterns: "writer@example.com @spam.example", note: "manual review" }),
+    });
+    assert.equal(response.status, 201);
+    data = await response.json();
+    assert.deepEqual(data.items.map((item) => item.pattern).sort(), ["@spam.example", "writer@example.com"]);
+
+    response = await fetch(base, { headers: auth });
+    data = await response.json();
+    assert.equal(data.blocked.managed.length, 2);
+    assert.equal(data.counts.managed, 2);
+    const blockedId = data.blocked.managed.find((item) => item.pattern === "writer@example.com").id;
+    response = await fetch(`${base}/blocked/${blockedId}`, { method: "DELETE", headers: auth });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).ok, true);
+    response = await fetch(base, { headers: auth });
+    data = await response.json();
+    assert.deepEqual(data.blocked.managed.map((item) => item.pattern), ["@spam.example"]);
+
+    response = await fetch(`${base}/blocked`, {
+      method: "POST",
+      headers: { ...auth, "content-type": "application/json" },
+      body: JSON.stringify({ patterns: "not a valid domain" }),
+    });
+    assert.equal(response.status, 400);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

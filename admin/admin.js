@@ -8,6 +8,31 @@ const labels = {
   rejected: "未采用",
   removed: "已撤下",
 };
+const reasonLabels = {
+  blocked_sender: "发件人拒收",
+  missing_subject: "主题为空",
+  empty_body: "正文为空",
+  body_too_short: "正文过短",
+  wrong_recipient: "收件地址不对",
+  sender_hourly_limit: "发件频率超限",
+  sender_daily_limit: "发件频率超限",
+  global_hourly_limit: "站点投稿繁忙",
+  automated_notice: "自动通知",
+  automated_sender: "自动发件人",
+  automated_message: "自动邮件",
+  auto_reply: "自动回复",
+  reply_message: "线程回复",
+  missing_sender: "缺少发件人",
+};
+const guideLabels = {
+  sent: "已回信",
+  skipped: "不回信",
+  cooldown: "冷却中",
+  guide_budget: "额度用尽",
+  audit_failed: "反馈记录失败",
+  failed: "回信失败",
+  pending: "待回信",
+};
 const states = { token: "", view: "overview", status: null };
 
 const byId = (id) => document.getElementById(id);
@@ -78,8 +103,16 @@ function setView(name) {
   message("");
   if (name === "overview") void loadOverview();
   if (name === "content") void loadPosts();
+  if (name === "intake") void loadIntake();
   if (name === "subscriptions") void loadSubscriptions();
   if (name === "site") void loadSystem();
+}
+
+function updateIntakeBadge(count) {
+  const badge = byId("intake-badge");
+  const n = Number(count) || 0;
+  badge.textContent = n > 99 ? "99+" : String(n);
+  badge.hidden = n < 1;
 }
 
 function countCard(label, value) {
@@ -99,6 +132,7 @@ async function loadOverview() {
     const status = await api("/status");
     states.status = status;
     const counts = status.counts || {};
+    updateIntakeBadge(counts.intake24h);
     const grid = byId("overview-counts");
     grid.replaceChildren(
       countCard("全部内容", counts.total),
@@ -113,10 +147,88 @@ async function loadOverview() {
       factRow("本机发信", status.mail?.localReady ? "就绪" : "未就绪"),
       factRow("订阅模块", status.subscription?.enabled ? "已开启" : "未开启"),
       factRow("投稿失败记录", counts.failedSubmissions ?? 0),
+      factRow("24 小时未接收投稿", counts.intake24h ?? 0),
+      factRow("后台拒收名单", counts.blockedSenders ?? 0),
       factRow("上次状态更新时间", formatDate(new Date()))
     );
   } catch (error) {
     message(`读取概览失败：${error.code}`);
+  }
+}
+
+async function loadIntake() {
+  try {
+    const data = await api("/mail");
+    const counts = data.counts || {};
+    updateIntakeBadge(counts.recent24);
+    byId("intake-counts").replaceChildren(
+      countCard("24 小时未接收", counts.recent24),
+      countCard("累计未接收", counts.total),
+      countCard("后台拒收名单", counts.managed),
+      countCard("部署级名单", counts.deployment)
+    );
+    const list = byId("block-list");
+    list.replaceChildren();
+    const managed = data.blocked?.managed || [];
+    const deployment = (data.blocked?.deployment || []).map((pattern) => ({
+      pattern,
+      note: "部署配置，只读",
+      source: "deployment",
+    }));
+    if (!managed.length && !deployment.length) {
+      list.append(node("p", "empty", "当前没有拒收名单"));
+    }
+    for (const item of [...managed, ...deployment]) {
+      const row = node("div", "card subscription-row");
+      const copy = node("div", "subscription-copy");
+      copy.append(
+        node("strong", "", item.pattern),
+        node("span", "muted small", [item.note, item.source === "managed" ? `后台管理 · ${formatDate(item.createdAt)}` : "部署配置"].filter(Boolean).join(" · "))
+      );
+      row.append(copy);
+      if (item.source === "managed") {
+        const remove = node("button", "button danger compact", "移除");
+        remove.type = "button";
+        remove.addEventListener("click", async () => {
+          if (!window.confirm(`从拒收名单移除 ${item.pattern}？`)) return;
+          try {
+            await api(`/mail/blocked/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+            message("已移除；后续新邮件立即生效", "ok");
+            await loadIntake();
+          } catch (error) {
+            message(`移除失败：${error.code}`);
+          }
+        });
+        row.append(remove);
+      }
+      list.append(row);
+    }
+
+    const intake = byId("intake-list");
+    intake.replaceChildren();
+    if (!data.intake?.length) {
+      intake.append(node("p", "empty", "还没有未接收邮件记录"));
+    }
+    for (const item of data.intake || []) {
+      const card = node("article", "card post-card");
+      const head = node("div", "post-head");
+      head.append(
+        node("span", "tag tag-rejected", reasonLabels[item.reason] || item.reason),
+        node("strong", "post-author", item.from || "未知发件人"),
+        node("span", "muted small", formatDate(item.createdAt))
+      );
+      card.append(head, node("p", "post-body", item.subject || "（无主题）"));
+      card.append(
+        node(
+          "p",
+          "muted small",
+          `原因代码：${item.reason} · 反馈：${guideLabels[item.guideStatus] || item.guideStatus}`
+        )
+      );
+      intake.append(card);
+    }
+  } catch (error) {
+    message(`读取投稿拦截数据失败：${error.code}`);
   }
 }
 
@@ -260,10 +372,30 @@ document.querySelectorAll(".nav-button").forEach((button) => {
 
 byId("overview-refresh").addEventListener("click", () => void loadOverview());
 byId("posts-refresh").addEventListener("click", () => void loadPosts());
+byId("intake-refresh").addEventListener("click", () => void loadIntake());
 byId("subscriptions-refresh").addEventListener("click", () => void loadSubscriptions());
 byId("posts-form").addEventListener("submit", (event) => {
   event.preventDefault();
   void loadPosts();
+});
+
+byId("block-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const patterns = byId("block-patterns").value.trim();
+  const note = byId("block-note").value.trim();
+  if (!patterns) return;
+  try {
+    await api("/mail/blocked", {
+      method: "POST",
+      body: JSON.stringify({ patterns, note }),
+    });
+    byId("block-patterns").value = "";
+    byId("block-note").value = "";
+    message("已保存；下一次轮询立即生效", "ok");
+    await loadIntake();
+  } catch (error) {
+    message(`保存拒收名单失败：${error.code}`);
+  }
 });
 
 byId("system-form").addEventListener("submit", async (event) => {

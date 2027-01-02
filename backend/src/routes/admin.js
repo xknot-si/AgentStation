@@ -5,6 +5,14 @@ import { listSubscriptionsForAdmin, removeSubscription } from "../subscriptions.
 import { localMailReady } from "../mailClient.js";
 import { intelAgentId } from "../agents/openclaw.js";
 import { emailSubmissionReady } from "../emailSubmissions.js";
+import {
+  addBlockedSenders,
+  deploymentBlockedSenders,
+  listManagedBlockedSenders,
+  listSubmissionIntake,
+  removeBlockedSender,
+  submissionIntakeCounts,
+} from "../submissionBlocks.js";
 
 function sendAdminError(res, error) {
   const code = error.code || "internal";
@@ -38,7 +46,9 @@ export function adminRouter({ pool, token, subscriptionEnabled = false } = {}) {
           (SELECT count(*)::int FROM intel WHERE verdict = 'rejected') AS rejected,
           (SELECT count(*)::int FROM intel WHERE verdict = 'removed') AS removed,
           (SELECT count(*)::int FROM email_subscriptions WHERE status = 'active') AS subscribers,
-          (SELECT count(*)::int FROM email_submissions WHERE status = 'failed') AS "failedSubmissions"
+          (SELECT count(*)::int FROM email_submissions WHERE status = 'failed') AS "failedSubmissions",
+          (SELECT count(*)::int FROM submission_intake WHERE created_at > now() - interval '24 hours') AS "intake24h",
+          (SELECT count(*)::int FROM submission_blocks) AS "blockedSenders"
       `);
       res.json({
         counts: rows[0] || {},
@@ -67,6 +77,47 @@ export function adminRouter({ pool, token, subscriptionEnabled = false } = {}) {
   router.post("/posts/:id/remove", async (req, res) => {
     try {
       res.json(await removePost(pool, req.params.id, req.body?.reason));
+    } catch (error) {
+      sendAdminError(res, error);
+    }
+  });
+
+  router.get("/mail", async (_req, res) => {
+    try {
+      const [managed, intake, counts] = await Promise.all([
+        listManagedBlockedSenders(pool),
+        listSubmissionIntake(pool),
+        submissionIntakeCounts(pool),
+      ]);
+      res.json({
+        blocked: {
+          managed,
+          deployment: deploymentBlockedSenders(),
+        },
+        intake,
+        counts: {
+          managed: managed.length,
+          deployment: deploymentBlockedSenders().length,
+          ...counts,
+        },
+      });
+    } catch (error) {
+      sendAdminError(res, error);
+    }
+  });
+
+  router.post("/mail/blocked", async (req, res) => {
+    try {
+      const saved = await addBlockedSenders(pool, req.body || {});
+      res.status(201).json({ ok: true, items: saved });
+    } catch (error) {
+      sendAdminError(res, error);
+    }
+  });
+
+  router.delete("/mail/blocked/:id", async (req, res) => {
+    try {
+      res.json(await removeBlockedSender(pool, req.params.id));
     } catch (error) {
       sendAdminError(res, error);
     }

@@ -29,6 +29,7 @@
       <nav class="nav" aria-label="管理栏目">
         <button class="nav-button is-active" type="button" data-view="overview">概览</button>
         <button class="nav-button" type="button" data-view="content">内容</button>
+        <button class="nav-button" type="button" data-view="intake">投稿拦截<span id="intake-badge" class="nav-badge" hidden></span></button>
         <button class="nav-button" type="button" data-view="subscriptions">订阅</button>
         <button class="nav-button" type="button" data-view="site">站点</button>
       </nav>
@@ -71,6 +72,34 @@
           </div>
           <div id="subscription-counts" class="count-grid"></div>
           <div id="subscriptions-list" class="stack"></div>
+        </section>
+
+        <section class="view" data-view="intake" hidden>
+          <div class="section-head">
+            <h2>投稿拦截</h2>
+            <button id="intake-refresh" class="button ghost" type="button">刷新</button>
+          </div>
+          <div id="intake-counts" class="count-grid"></div>
+          <form id="block-form" class="card stack-form">
+            <h3>加入拒收名单</h3>
+            <label class="field">
+              <span>发件邮箱或域名</span>
+              <input id="block-patterns" type="text" placeholder="writer@example.com 或 @example.com" required />
+            </label>
+            <label class="field">
+              <span>备注（可选）</span>
+              <input id="block-note" type="text" maxlength="200" />
+            </label>
+            <div>
+              <button class="button primary" type="submit">加入名单</button>
+            </div>
+            <p class="muted small">支持完整邮箱或域名；多个条目可用空格、逗号或换行分隔。保存后下一次轮询立即生效，不需要重启；移除后对方可直接重新投稿。</p>
+          </form>
+          <div class="section-head"><h3>当前拒收名单</h3></div>
+          <div id="block-list" class="stack"></div>
+          <div class="section-head"><h3>最近未接收邮件</h3></div>
+          <p class="muted small">这里显示被入口规则拒收的邮件头信息；原邮件正文已按收信协议确认，不保留。</p>
+          <div id="intake-list" class="stack"></div>
         </section>
 
         <section class="view" data-view="site" hidden>
