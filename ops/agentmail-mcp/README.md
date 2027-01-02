@@ -63,6 +63,15 @@
 
 不要把 Owner 会话写进 `openclaw.json`、Agent 环境变量、MCP 工具参数、提示词或仓库。这个服务持有 Owner 权限，必须按高权限组件保护。
 
+可以用受控命令替换 Owner 会话：令牌只从标准输入读取，命令先用 AgentMail `GET /v1/owner/me` 验证，成功后原子写入文件并设为 600，且不会打印令牌。更新文件后不需要重启服务。
+
+```bash
+node ops/agentmail-mcp/control.mjs set-owner-session \
+  --config sites/cpswang/agentmail-mcp.json < /secure/path/owner-session.txt
+```
+
+验证失败时不会覆盖原文件。不要把令牌直接放在命令行参数或 shell 历史里。
+
 ## HTTP 服务配置
 
 格式见 [`examples/agentmail-mcp.example.json`](examples/agentmail-mcp.example.json)。

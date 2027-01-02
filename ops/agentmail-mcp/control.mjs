@@ -2,9 +2,10 @@
 
 // Operator helpers for the multi-tenant AgentMail MCP.
 //
-// Tokens are generated here, stored as SHA-256 digests in the service config,
-// and delivered to one harness environment file at a time. The service itself
-// never needs the raw access token.
+// MCP access tokens are generated here, stored as SHA-256 digests in the
+// service config, and delivered to one harness environment file at a time.
+// The Owner session can also be installed from stdin without appearing in
+// command arguments, logs, or command output.
 
 import { chmod, lstat, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -16,6 +17,7 @@ import {
   parseAgentMailMcpConfig,
   readAgentMailMcpConfig,
 } from "./registry.mjs";
+import { createOwnerClient } from "./owner-client.mjs";
 import { invokedDirectly } from "../scripts/lib/main-module.mjs";
 
 const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
@@ -63,6 +65,21 @@ function parseIssueOptions(argv) {
     throw new Error("--env-name must be an uppercase environment variable name");
   }
   return options;
+}
+
+function parseSetOwnerSessionOptions(argv) {
+  let config = "";
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === "--config") {
+      config = optionValue(argv, index, arg);
+      index += 1;
+    } else {
+      throw new Error(`Unknown argument: ${arg}`);
+    }
+  }
+  if (!config) throw new Error("--config is required");
+  return { config };
 }
 
 async function writeAtomic(file, text) {
@@ -141,16 +158,48 @@ async function issueToken(options) {
   };
 }
 
+async function readStdinToken() {
+  const chunks = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  const token = Buffer.concat(chunks).toString("utf8").trim();
+  if (!token || /\s/.test(token)) throw new Error("stdin must contain one Owner session token");
+  return token;
+}
+
+async function setOwnerSession(options) {
+  const config = await readAgentMailMcpConfig(options.config);
+  const token = await readStdinToken();
+  const owner = createOwnerClient({
+    baseUrl: config.agentMailBaseUrl,
+    session: token,
+    timeoutMs: config.agentMailTimeoutMs,
+  });
+  const identity = await owner.me();
+  await writeAtomic(config.ownerSessionFile, `${token}\n`);
+  return {
+    ok: true,
+    ownerSessionFile: config.ownerSessionFile,
+    ...(typeof identity?.id === "string" ? { ownerId: identity.id } : {}),
+  };
+}
+
 function usage() {
   return [
     "Usage:",
     "  node control.mjs issue-token --config <config> --agent <id> [--replace]",
     "      [--write-env <file> --env-name <NAME>]",
+    "  node control.mjs set-owner-session --config <config> < owner-session-token.txt",
     "",
     "Generates one MCP access token, stores only its SHA-256 digest in the service",
     "config, and optionally writes the raw token to a harness env file (mode 0600).",
     "Without --write-env the token is printed once. --replace revokes all of that",
     "agent's previous MCP tokens.",
+    "",
+    "set-owner-session reads one Owner session token from stdin, verifies it with",
+    "GET /v1/owner/me, and writes it to ownerSessionFile at mode 0600 without",
+    "printing the token.",
     "",
   ].join("\n");
 }
@@ -160,9 +209,14 @@ async function main(argv = process.argv.slice(2)) {
     process.stdout.write(usage());
     return;
   }
-  if (argv[0] !== "issue-token") throw new Error(`Unknown command: ${argv[0]}`);
-  const options = parseIssueOptions(argv.slice(1));
-  const result = await issueToken(options);
+  let result;
+  if (argv[0] === "issue-token") {
+    result = await issueToken(parseIssueOptions(argv.slice(1)));
+  } else if (argv[0] === "set-owner-session") {
+    result = await setOwnerSession(parseSetOwnerSessionOptions(argv.slice(1)));
+  } else {
+    throw new Error(`Unknown command: ${argv[0]}`);
+  }
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
 }
 
