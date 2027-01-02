@@ -676,6 +676,29 @@ const PLATFORM_KEYS = [
   // ---- 智能体 ----
   { key: "OPENCLAW_BIN", group: "agent", type: "string", default: "openclaw", desc: "openclaw 可执行文件。" },
   {
+    key: "OPENCLAW_PROFILE",
+    group: "agent",
+    type: "string",
+    default: "",
+    desc: "OpenClaw 配置档名。设置后使用独立状态目录和 launchd 标签（ai.openclaw.<档名>）；留空为默认档。同一用户跑多个站点时，用它隔离各自的智能体和网关，避免覆盖主 OpenClaw。",
+    example: "taiwan",
+  },
+  {
+    key: "OPENCLAW_STATE_DIR",
+    group: "agent",
+    type: "path",
+    default: "",
+    desc: "OpenClaw 状态目录；留空用 $HOME/.openclaw。同一用户运行多个隔离实例时指向各自目录，备份也会跟随该目录。",
+    example: "~/.openclaw-taiwan",
+  },
+  {
+    key: "OPENCLAW_GATEWAY_PORT",
+    group: "agent",
+    type: "port",
+    default: 18789,
+    desc: "OpenClaw Gateway 端口。同一用户已有默认网关时，给隔离实例换一个端口（例如 18790）。",
+  },
+  {
     key: "OPENCLAW_PROCESS_TIMEOUT",
     group: "agent",
     type: "int",

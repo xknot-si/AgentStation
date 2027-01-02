@@ -62,7 +62,12 @@ if (!installed) {
 }
 
 // 2. 模型是否配置：有 provider 声明了模型清单、且配了凭据，才算配好。
-const file = path.join(os.homedir(), ".openclaw", "openclaw.json");
+// 多站点共用一台机器时，隔离实例的状态目录由 OPENCLAW_STATE_DIR / OPENCLAW_PROFILE 指定。
+const profile = String(process.env.OPENCLAW_PROFILE || "").trim();
+const stateDir =
+  String(process.env.OPENCLAW_STATE_DIR || "").trim() ||
+  (profile ? path.join(os.homedir(), `.openclaw-${profile}`) : path.join(os.homedir(), ".openclaw"));
+const file = path.join(stateDir, "openclaw.json");
 let hasModel = false;
 let hasAuth = false;
 let missing = true;

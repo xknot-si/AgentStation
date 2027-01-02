@@ -192,3 +192,16 @@ test("强制备份 OpenClaw 但目录不存在时失败且不留半份快照", {
   assert.throws(() => run(ctx), /Command failed/);
   assert.deepEqual(snapshotDirs(ctx.backups), []);
 });
+
+test("OpenClaw 备份跟随 OPENCLAW_STATE_DIR 的隔离目录", { skip: !HAS_RSYNC }, () => {
+  const ctx = scaffold();
+  const alt = path.join(ctx.home, ".openclaw-taiwan");
+  write(path.join(alt, "openclaw.json"), '{"marker":"isolated"}\n');
+  write(path.join(alt, "agents", "knot-intel", "agent", "memory.sqlite"), "isolated-db\n");
+
+  run(ctx, { OPENCLAW_STATE_DIR: alt });
+  const [stamp] = snapshotDirs(ctx.backups);
+  const dest = path.join(ctx.backups, stamp);
+  assert.match(readFileSync(path.join(dest, "openclaw", "openclaw.json"), "utf8"), /isolated/);
+  assert.ok(existsSync(path.join(dest, "openclaw", "agents", "knot-intel", "agent", "memory.sqlite")));
+});

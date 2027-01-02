@@ -82,6 +82,8 @@ KNOT_SITE_FILE="$PWD/sites/<站点>/site.env" \
 
 OpenClaw 本身不提供模型。安装后还要配置模型 provider 与凭据（在 `~/.openclaw/openclaw.json`），否则 Editor Agent 无法审核投稿，`node ops/scripts/check-openclaw-env.mjs` 会提示模型尚未配置。这是外部依赖，部署脚本不会代填或代买模型凭据。只有站点页面与读取功能时可以不启用 OpenClaw。
 
+同一台机器的同一用户要跑多个站点时，在 `platform.env` 里给隔离实例设置 `OPENCLAW_PROFILE`、`OPENCLAW_STATE_DIR` 和不同的 `OPENCLAW_GATEWAY_PORT`；否则两个站点会争用 `~/.openclaw`、`knot-intel` 等智能体名和同一网关端口。备份脚本与 `check-openclaw-env.mjs` 都跟随 `OPENCLAW_STATE_DIR`。
+
 ## 5. 外网访问与联邦登记（LAN READY 之后，可选）
 
 LAN READY 之后可以只保留内网，也可以选择外网访问方式。外网访问与联邦目录登记是两件独立的事：

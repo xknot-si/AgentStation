@@ -24,7 +24,7 @@
 - **最终切换前要停写。** 备份脚本先 `pg_dump`、再 rsync 上传目录，运行中的站点可能在上传文件与数据库之间产生时间差。日常备份足够；做最终迁移时，先停 Backend 与隧道（或至少停写入），再做最后一份全量备份。
 - **配置不能原样搬。** 旧 `site.env` 里的 `KNOT_DEPLOY_DIR`、`KNOT_PGDATA`、`KNOT_PGLOG`、`KNOT_PGPORT`、`KNOT_DEPLOY_SSH`、`KNOT_INSTANCE` 都指向旧机器。新机器要写新的 `site.env`，不要把旧文件原样覆盖过去。`platform.env` 里的机器路径可由部署重新生成，邮件/管理/接入凭据则要保留。
 - **数据库迁移是单向的。** 发布脚本只向前执行迁移；回滚代码不会回滚数据库结构。恢复旧数据库快照前要确认版本匹配。
-- **OpenClaw 状态是 `$HOME/.openclaw` 的用户级目录。** 同一台机器多个站点共享它时，备份会包含所有站点/Agent 的状态；恢复到已有其他实例的机器时不要直接整目录覆盖。
+- **OpenClaw 状态是 `$HOME/.openclaw`（或 `OPENCLAW_STATE_DIR` 指定的目录）的用户级目录。** 同一台机器多个站点共享它时，备份会包含所有站点/Agent 的状态；恢复到已有其他实例的机器时不要直接整目录覆盖。多站点实例应在 `platform.env` 用 `OPENCLAW_PROFILE`、`OPENCLAW_STATE_DIR`、`OPENCLAW_GATEWAY_PORT` 隔离。
 - **身份与入口。** 同一 `*.xknot.si` 子域在 federation/站点登记里是同一身份。迁移机器若继续使用同一域名，入口的回源隧道账号与端口保持不变即可，但旧机器必须先停止它的隧道（同一个回环端口只能有一个活动的反向转发）；否则新机器只会报 `remote port forwarding failed`。DNS、证书与入口 nginx 目前仍由联邦运营侧维护，不是迁移脚本自动改写。
 - **目录登记不在站点数据里。** 当前门户读取 AgentMail 的 station 记录；换机器不改变 station 的 slug 与 `public_url`，不需要重新创建 station。如果换了域名/身份，那是重新签发，不是迁移。
 

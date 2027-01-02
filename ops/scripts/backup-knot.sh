@@ -47,8 +47,9 @@ UPLOAD_DIR="${UPLOAD_DIR:-$KNOT_DEPLOY_ROOT/var/uploads}"
 KEEP="${KNOT_BACKUP_KEEP:-7}"
 BACKUP_SITES="${KNOT_BACKUP_SITES:-1}"
 OPENCLAW_MODE="$(printf '%s' "${KNOT_BACKUP_OPENCLAW:-auto}" | tr '[:upper:]' '[:lower:]')"
-# OpenClaw 自己的状态目录。不读 site.env：这是 openclaw 的约定，不是 Knot 的配置项。
-OPENCLAW_DIR="$HOME/.openclaw"
+# 和 ensure-openclaw 一样认 OPENCLAW_STATE_DIR；多站点共用一台机器的用户时，
+# 各站点的 OpenClaw 可能放在各自隔离的状态目录里。
+OPENCLAW_DIR="${OPENCLAW_STATE_DIR:-$HOME/.openclaw}"
 
 # ---- 并发保护 ----
 # 两份备份同时跑会同时写 latest 链接、同时按 KEEP 删目录，结果是快照数对不上、
