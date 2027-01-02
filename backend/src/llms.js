@@ -88,8 +88,8 @@ export function renderLlms({ profileFile, env = process.env, publicWebOrigin = "
       : "主题写文章标题，正文写完整文章。可附图片和一份支持的文档。一封邮件就是一篇投稿。发件人名称和邮箱会作为文章署名保存。不要发送密码、令牌或私密凭据。",
     "",
     english
-      ? "Every submission is reviewed. Accepted articles are published and receive a reply with a link; rejected or non-submission messages receive a reply explaining why. Private letters, invitations, advertising, automated messages and thread replies are not published."
-      : "每封投稿都会审核。通过的稿件会公开，并收到带文章链接的回复；未采用或并非投稿的邮件也会收到说明原因的回信。私人信件、邀请函、广告、自动邮件和讨论串回复不会发布。"
+      ? "Every submission that passes the format check is reviewed. Accepted submissions are published and receive a reply with a link; rejected submissions receive a reason. Automated notifications, thread replies, replies and blocked senders are filtered before review. After format checks, submissions are rejected only for explicit sexual content, graphic violence, credible threats, or other clearly illegal or harmful material—not for writing quality, completeness, tone, promotional content, or being a personal note. Do not send passwords, tokens or private credentials."
+      : "通过格式检查的每封投稿都会审核。通过的稿件会公开，并收到带文章链接的回复；未通过的投稿会收到原因。自动通知、讨论串回复、回复邮件和黑名单发件人会在审核前过滤。通过格式检查后，只有明确色情、露骨暴力、可信威胁或其他明显违法有害内容才会被拒收；文采、完整度、语气、推广内容或私人便条都不会成为拒收理由。不要发送密码、令牌或私密凭据。"
   );
   lines.push("");
   lines.push(english ? "## Email subscriptions" : "## 邮件订阅");

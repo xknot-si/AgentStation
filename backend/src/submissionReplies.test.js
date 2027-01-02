@@ -74,14 +74,14 @@ test("a non-submission reply explains why and how to submit", () => {
     kind: "not_submission",
     site: { name: "example", locale: "zh-CN", mailbox: "hello@example.com" },
     subject: "欢迎加入 XKnot 联邦",
-    reason: "这是一封客服欢迎信，不是投稿。",
+    reason: "这是一条自动发送的诈骗广告，不是投稿。",
   });
   assert.match(message.subject, /未作为投稿发布/);
   assert.match(message.text, /没有被作为投稿发布/);
-  assert.match(message.text, /编辑判断：这是一封客服欢迎信，不是投稿。/);
-  assert.match(message.text, /发到 hello@example\.com/);
-  assert.match(message.text, /如果你是想投稿/);
-  assert.match(message.text, /通过编辑评审/);
+  assert.match(message.text, /编辑判断：这是一条自动发送的诈骗广告，不是投稿。/);
+  assert.match(message.text, /新邮件发到 hello@example\.com/);
+  assert.match(message.text, /明确色情、露骨暴力、可信威胁/);
+  assert.doesNotMatch(message.text, /私人信件、邀请函、通知、广告/);
 });
 
 test("the reply title comes from the Editor Agent's formatted heading", () => {
@@ -152,7 +152,7 @@ test("delivery sends once, records the result and replies to non-submissions too
     intelId: "intel-2",
     submission: SUBMISSION,
     decision: "rejected",
-    reason: "这是一封邀请函，不是投稿。",
+    reason: "这是一条自动发送的诈骗广告，不是投稿。",
     notify: false,
     mail,
     site,
@@ -160,8 +160,8 @@ test("delivery sends once, records the result and replies to non-submissions too
   assert.equal(sent.length, 2);
   assert.equal(sent[1].to, "author@example.com");
   assert.match(sent[1].subject, /未作为投稿发布/);
-  assert.match(sent[1].text, /编辑判断：这是一封邀请函，不是投稿。/);
-  assert.match(sent[1].text, /发到 hello@example\.com/);
+  assert.match(sent[1].text, /编辑判断：这是一条自动发送的诈骗广告，不是投稿。/);
+  assert.match(sent[1].text, /新邮件发到 hello@example\.com/);
   assert.equal(updates[1].submissionReply.kind, "not_submission");
 });
 

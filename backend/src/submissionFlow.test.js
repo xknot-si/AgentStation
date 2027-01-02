@@ -321,7 +321,7 @@ test("revoke and non-submission decisions stay hidden and send distinct replies"
 
   process.env.KNOT_TEST_REPLY = JSON.stringify({
     verdict: "revoke",
-    reason: "这是一封邀请函，不是投稿。",
+    reason: "这是一条自动发送的诈骗广告，不是投稿。",
     notify: false,
     language: "zh",
   });
